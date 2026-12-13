@@ -84,6 +84,21 @@ In the Shortcuts app, tap **+** and name the shortcut exactly **Homegirl Sync**.
 11. **Find Health Samples** where *Type* is *Sleep Analysis*, *Start Date* is in the last *1 day*, and *Value* is not *In Bed* and not *Awake*. Follow it with **Get Details of Health Sample**: *Duration*, then **Calculate Statistics**: *Sum*. Rename the result *Sleep*. The app accepts hours, minutes or seconds.
 12. *(Optional)* Repeat step 10 with *Active Energy* and rename the result *Energy*.
 
+**E2. Read your workouts**
+
+This feeds the Exercise card. It includes workouts from your Apple Watch, the Fitness app, and apps like Strava, Peloton or Nike Run Club if they save to Health. Action names can differ a little between iOS versions.
+
+- **Find Health Samples** where *Type* is *Exercise Minutes* (Apple Exercise Time) and *Start Date* is *Today*. Follow it with **Calculate Statistics**: *Sum*. Rename the result *Exercise*.
+- **Find Health Samples** where *Type* is *Workouts* and *Start Date* is in the last *7 days*. Rename the result *Workouts*.
+- **Repeat with Each** item in *Workouts*. Inside the loop, add a **Dictionary** with these keys:
+  - `type`: *Repeat Item → Workout Type*
+  - `start`: *Repeat Item → Start Date*, formatted as **ISO 8601** with time included
+  - `min`: *Repeat Item → Duration*, in minutes
+  - `mi`: *Repeat Item → Total Distance*, in miles (leave it blank for workouts without distance)
+- **End Repeat**. Rename *Repeat Results* to *WorkoutList*.
+
+If your iOS version doesn't offer *Workouts* as a type, skip the last three bullets. The Exercise card will still show your exercise minutes.
+
 **F. Read your calendar**
 13. **Find Calendar Events** where *Start Date* is in the next *7 days*. Set the date range to begin at the start of today.
 14. **Repeat with Each** item in *Calendar Events*:
@@ -97,9 +112,9 @@ In the Shortcuts app, tap **+** and name the shortcut exactly **Homegirl Sync**.
 
 **G. Send it back**
 16. **Dictionary** with two keys:
-    - `health`: itself a Dictionary with keys `steps` (*Steps*), `sleep` (*Sleep*) and `energy` (*Energy*)
+    - `health`: itself a Dictionary with keys `steps` (*Steps*), `sleep` (*Sleep*), `energy` (*Energy*) and `exercise` (*Exercise*)
     - `ok`: `1`
-17. **Set Dictionary Value**: set `events` to *Repeat Results* (from step 15) in *Dictionary* (from step 16).
+17. **Set Dictionary Value**: set `events` to *Repeat Results* (from step 15) in *Dictionary* (from step 16). Then add one more **Set Dictionary Value**: set `workouts` to *WorkoutList* in the same Dictionary.
 18. **Base64 Encode** the *Dictionary*. Set **Line Breaks** to **None**.
 19. **Copy to Clipboard**: *Base64 Encoded*.
 
@@ -162,7 +177,11 @@ Status refreshes about once an hour while the app is open, and you can tap a pac
 
 Without a key, the widget still works as a list with a button that opens the carrier's tracking page.
 
-## 7. Strava
+## 7. Strava (optional)
+
+Strava's API now needs a Strava subscription. Without one, you don't need this section: if the Strava app saves your workouts to Apple Health, they reach the Exercise card through the sync shortcut. To turn that on, open the Strava app, tap your profile, then **Settings → Applications, Services, and Devices → Health** (the menu names may differ a little in your version).
+
+With a subscription, here's how to connect directly:
 
 1. On a computer, go to **strava.com/settings/api** and create an application. Name it anything, for example "Homegirl".
 2. For **Authorization Callback Domain**, enter your app's domain with no `https://` and no path, for example `yourname.github.io`.

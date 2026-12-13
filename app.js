@@ -81,6 +81,7 @@ function defaultState() {
     clients: [],       // work clients: {id, name, color}
     packages: [],      // {id, name, number, milestone, eta, last, carrier, at, deliveredAt, archived, err}
     strava: {},        // {access, refresh, expires, athlete, acts, at, err}
+    workouts: [],      // from Apple Health via the sync shortcut: {id, name, type, date, dist (m), time (s), kcal}
     mta: {},           // widgetId -> {at, arr:[{route, dir, t}], err}
     weather: {},       // widgetId -> {at, data, err}
     sync: { at: null, pending: null },
@@ -494,16 +495,17 @@ const RENDER = {
   },
 
   exercise() {
-    const st = S.strava;
-    if (!st.access) return `<div class="empty">Connect Strava in Settings to see your workouts. <button data-a="goto-settings">Open Settings</button></div>`;
-    const acts = st.acts || [];
+    const st = S.strava; const acts = workoutList();
+    const mins = S.health[sel]?.exercise;
+    if (!acts.length && mins == null) return `<div class="empty">Your workouts from Apple Health show up here after you sync. <button data-a="guide">Set up syncing</button></div>`;
     const mon = addDays(sel, -((parseKey(sel).getDay() + 6) % 7));
     const wk = acts.filter((a) => { const k = a.date.slice(0, 10); return k >= mon && k <= addDays(mon, 6); });
     const mi = wk.reduce((x, a) => x + (a.dist || 0), 0) / 1609.34; const secs = wk.reduce((x, a) => x + (a.time || 0), 0);
     const recent = acts.filter((a) => a.date.slice(0, 10) <= sel).slice(0, 3);
     return `<div class="ex-tot"><div><b>${wk.length}</b><small>workouts this week</small></div><div><b>${fmtNum(mi, 1)}</b><small>miles</small></div><div><b>${fmtDur(secs)}</b><small>active time</small></div></div>
-      ${recent.map((a) => `<div class="act-row"><span class="ae">${actEmoji(a.type)}</span><div class="txt"><div class="t">${esc(a.name)}</div><div class="s">${[a.dist ? fmtNum(a.dist / 1609.34, 1) + ' mi' : '', a.time ? fmtDur(a.time) : '', a.type === 'Run' && a.dist ? pace(a) : ''].filter(Boolean).join(' · ')}</div></div><span class="meta" style="font-size:12px;color:var(--text-3)">${fmtDay(a.date)}</span></div>`).join('') || '<div class="empty">No workouts yet.</div>'}
-      ${st.err ? `<div class="hint" style="color:var(--bad);margin-top:6px">${esc(st.err)}</div>` : ''}`;
+      ${mins != null ? `<div class="wx-stats" style="margin:0 0 6px"><span>⏱️ ${Math.round(mins)} exercise min ${sel === todayKey() ? 'today' : 'that day'}</span></div>` : ''}
+      ${recent.map((a) => `<div class="act-row"><span class="ae">${actEmoji(a.type)}</span><div class="txt"><div class="t">${esc(a.name)}</div><div class="s">${[a.dist ? fmtNum(a.dist / 1609.34, 1) + ' mi' : '', a.time ? fmtDur(a.time) : '', /^Run|^Running/.test(a.type) && a.dist ? pace(a) : ''].filter(Boolean).join(' · ')}</div></div><span class="meta" style="font-size:12px;color:var(--text-3)">${fmtDay(a.date)}</span></div>`).join('') || '<div class="empty">No workouts yet.</div>'}
+      ${st.access && st.err ? `<div class="hint" style="color:var(--bad);margin-top:6px">${esc(st.err)}</div>` : ''}`;
   },
 
   stocks(w) {
@@ -554,7 +556,17 @@ function fmtDay(iso) {
 function fmtWhen(iso) { const d = new Date(iso); return isNaN(d) ? '' : `${fmtDay(iso)}${/T\d/.test(iso) ? ' ' + fmtTime(d) : ''}`; }
 function fmtDur(s) { if (!s) return '0m'; const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60); return h ? `${h}h ${m}m` : `${m}m`; }
 function pace(a) { const p = a.time / (a.dist / 1609.34); return `${Math.floor(p / 60)}:${pad(Math.round(p % 60))}/mi`; }
-function actEmoji(t) { return { Run: '🏃', TrailRun: '🏃', VirtualRun: '🏃', Ride: '🚴', VirtualRide: '🚴', EBikeRide: '🚴', MountainBikeRide: '🚵', GravelRide: '🚴', Walk: '🚶', Hike: '🥾', Swim: '🏊', WeightTraining: '🏋️', Workout: '💪', Yoga: '🧘', Rowing: '🚣', Elliptical: '⚙️', StairStepper: '🪜', HighIntensityIntervalTraining: '🔥', Pilates: '🧘', Soccer: '⚽️', Tennis: '🎾', Basketball: '🏀' }[t] || '⚡️'; }
+function workoutList() {
+  const list = S.strava.access ? (S.strava.acts || []) : (S.workouts || []);
+  return list.slice().sort((a, b) => String(b.date).localeCompare(String(a.date)));
+}
+function actEmoji(t) {
+  const x = String(t || '').toLowerCase();
+  const apple = [[/run/, '🏃'], [/cycl|bik|ride/, '🚴'], [/walk/, '🚶'], [/hik/, '🥾'], [/swim/, '🏊'], [/strength|weight/, '🏋️'], [/yoga|pilates|mind/, '🧘'], [/high intensity|hiit/, '🔥'], [/row/, '🚣'], [/ellipt/, '⚙️'], [/stair/, '🪜'], [/danc/, '💃'], [/core|functional|cross/, '💪'], [/soccer/, '⚽️'], [/tennis|pickle/, '🎾'], [/basketball/, '🏀'], [/box|kick/, '🥊']];
+  const hit = apple.find(([r]) => r.test(x)); if (hit && !/^[A-Z][a-z]+[A-Z]/.test(t)) return hit[1];
+  return actEmojiStrava(t);
+}
+function actEmojiStrava(t) { return { Run: '🏃', TrailRun: '🏃', VirtualRun: '🏃', Ride: '🚴', VirtualRide: '🚴', EBikeRide: '🚴', MountainBikeRide: '🚵', GravelRide: '🚴', Walk: '🚶', Hike: '🥾', Swim: '🏊', WeightTraining: '🏋️', Workout: '💪', Yoga: '🧘', Rowing: '🚣', Elliptical: '⚙️', StairStepper: '🪜', HighIntensityIntervalTraining: '🔥', Pilates: '🧘', Soccer: '⚽️', Tennis: '🎾', Basketball: '🏀' }[t] || '⚡️'; }
 
 // ---------- trends ----------
 function renderTrends() {
@@ -584,10 +596,10 @@ function renderTrends() {
         <div class="big">${have.length ? fmtNum(have.reduce((a, b) => a + b, 0) / have.length, 1) : '–'} <small>average rating</small></div>${barChart(vals, null)}</section>`;
     }
   }
-  if (S.strava.acts?.length) {
+  if (workoutList().length) {
     const mon0 = addDays(todayKey(), -((new Date().getDay() + 6) % 7));
     const weeks = [];
-    for (let i = 7; i >= 0; i--) { const m = addDays(mon0, -7 * i); const e = addDays(m, 6); weeks.push([m, S.strava.acts.filter((a) => { const k = a.date.slice(0, 10); return k >= m && k <= e; }).reduce((x, a) => x + (a.dist || 0), 0) / 1609.34]); }
+    for (let i = 7; i >= 0; i--) { const m = addDays(mon0, -7 * i); const e = addDays(m, 6); weeks.push([m, workoutList().filter((a) => { const k = a.date.slice(0, 10); return k >= m && k <= e; }).reduce((x, a) => x + (a.dist || 0), 0) / 1609.34]); }
     const avg = weeks.slice(0, -1).reduce((x, [, v]) => x + v, 0) / 7;
     html += `<section class="card chart-card"><div class="card-h"><span class="ico">🏃</span><span class="name">Exercise distance</span><span class="meta">8 weeks</span></div>
       <div class="big">${fmtNum(avg, 1)} <small>mi / week average</small></div>${barChart(weeks, null)}</section>`;
@@ -728,7 +740,7 @@ function widgetForm(w, isNew) {
       <div class="field"><label>Daily goal</label><input name="goal" type="number" inputmode="decimal" step="any" value="${c.goal ?? ''}" placeholder="optional"></div></div>
       <div class="two"><div class="field"><label>+/− step</label><input name="step" type="number" inputmode="decimal" step="any" value="${c.step ?? 1}"></div>
       <div class="field"><label>Each day is…</label><select name="mode"><option value="sum" ${c.mode === 'sum' ? 'selected' : ''}>A running total</option><option value="value" ${c.mode === 'value' ? 'selected' : ''}>A single reading</option></select></div></div>
-      <div class="field"><label>Fill in from Apple Health</label><select name="source">${[['manual', 'No, I log it myself'], ['steps', 'Steps'], ['sleep', 'Sleep (hours)'], ['weight', 'Weight'], ['energy', 'Active calories']].map(([v, l]) => `<option value="${v}" ${c.source === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div class="field"><label>Fill in from Apple Health</label><select name="source">${[['manual', 'No, I log it myself'], ['steps', 'Steps'], ['sleep', 'Sleep (hours)'], ['weight', 'Weight'], ['energy', 'Active calories'], ['exercise', 'Exercise minutes']].map(([v, l]) => `<option value="${v}" ${c.source === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
       <label class="toggle"><span>Show last value on days with no entry</span><input type="checkbox" name="carry" ${c.carry ? 'checked' : ''}></label>`;
   } else if (t === 'checkin') {
     f += `<div class="field"><label>Check-ins</label><div class="chips" id="chips">${(c.items || []).map((it) => `<span class="chip" data-id="${it.id}">${esc(it.text)}<button type="button" data-rm="${it.id}" aria-label="Remove">${ICON.x}</button></span>`).join('')}</div>
@@ -910,6 +922,26 @@ function applySync(data) {
   let sleep = num(h.sleep); if (sleep != null) { if (sleep > 1440) sleep /= 3600; else if (sleep > 24) sleep /= 60; rec.sleep = Math.round(sleep * 10) / 10; }
   const wt = num(h.weight); if (wt != null) rec.weight = Math.round(wt * 10) / 10;
   const en = num(h.energy); if (en != null) rec.energy = Math.round(en);
+  const ex = num(h.exercise); if (ex != null) rec.exercise = Math.round(ex > 1440 ? ex / 60 : ex);
+  let wos = data.workouts;
+  if (typeof wos === 'string') { try { wos = JSON.parse(wos); } catch (e) { wos = []; } }
+  if (wos && !Array.isArray(wos)) wos = [wos];
+  if (Array.isArray(wos)) {
+    const keep = new Map((S.workouts || []).map((w) => [w.id, w]));
+    for (const w of wos) {
+      const start = w.start ?? w.Start ?? w.date; const d = new Date(start); if (!start || isNaN(d)) continue;
+      const type = String(w.type ?? w.Type ?? 'Workout').trim() || 'Workout';
+      const secs = num(w.sec) ?? (num(w.min) != null ? num(w.min) * 60 : null);
+      const meters = num(w.m) ?? (num(w.km) != null ? num(w.km) * 1000 : num(w.mi) != null ? num(w.mi) * 1609.34 : null);
+      const z = (n) => String(n).padStart(2, '0');
+      const local = `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}T${z(d.getHours())}:${z(d.getMinutes())}:00`;
+      const id = `${local}|${type}`;
+      const nice = { 'Traditional Strength Training': 'Strength training', 'Functional Strength Training': 'Functional strength', 'High Intensity Interval Training': 'HIIT', 'Mixed Cardio': 'Cardio', 'Core Training': 'Core' }[type];
+      keep.set(id, { id, name: w.name || nice || type, type, date: local, dist: meters || 0, time: secs || 0, kcal: num(w.kcal) });
+    }
+    const cutoff = addDays(todayKey(), -63);
+    S.workouts = [...keep.values()].filter((w) => w.date.slice(0, 10) >= cutoff);
+  }
   S.health[k] = rec;
   let evs = data.events;
   if (typeof evs === 'string') { try { evs = JSON.parse(evs); } catch (e) { evs = []; } }
