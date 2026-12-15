@@ -81,8 +81,7 @@ In the Shortcuts app, tap **+** and name the shortcut exactly **Homegirl Sync**.
 
 **E. Read Apple Health**
 10. **Find Health Samples** where *Type* is *Steps* and *Start Date* is *Today*. Follow it with **Calculate Statistics**: *Sum* of *Health Samples*. Rename the result *Steps*.
-11. **Find Health Samples** where *Type* is *Sleep Analysis*, *Start Date* is in the last *1 day*, and *Value* is not *In Bed* and not *Awake*. Follow it with **Get Details of Health Sample**: *Duration*, then **Calculate Statistics**: *Sum*. Rename the result *Sleep*. The app accepts hours, minutes or seconds.
-12. *(Optional)* Repeat step 10 with *Active Energy* and rename the result *Energy*.
+11. *(Optional)* Repeat step 10 with *Active Energy* and rename the result *Energy*.
 
 **E2. Read your workouts**
 
@@ -100,23 +99,23 @@ This feeds the Exercise card. It includes workouts from your Apple Watch, the Fi
 If your iOS version doesn't offer *Workouts* as a type, skip the last three bullets. The Exercise card will still show your exercise minutes.
 
 **F. Read your calendar**
-13. **Find Calendar Events** where *Start Date* is in the next *7 days*. Set the date range to begin at the start of today.
-14. **Repeat with Each** item in *Calendar Events*:
+12. **Find Calendar Events** where *Start Date* is in the next *7 days*. Set the date range to begin at the start of today.
+13. **Repeat with Each** item in *Calendar Events*:
     - **Dictionary** with these keys:
       - `title`: *Repeat Item → Title*
       - `start`: *Repeat Item → Start Date*, formatted as **ISO 8601** (tap the variable, then Date Format: ISO 8601, Include Time: on)
       - `end`: *Repeat Item → End Date*, also formatted as ISO 8601
       - `allDay`: *Repeat Item → Is All Day*
       - `cal`: *Repeat Item → Calendar*
-15. **End Repeat**
+14. **End Repeat**
 
 **G. Send it back**
-16. **Dictionary** with two keys:
-    - `health`: itself a Dictionary with keys `steps` (*Steps*), `sleep` (*Sleep*), `energy` (*Energy*) and `exercise` (*Exercise*)
+15. **Dictionary** with two keys:
+    - `health`: itself a Dictionary with keys `steps` (*Steps*), `energy` (*Energy*) and `exercise` (*Exercise*)
     - `ok`: `1`
-17. **Set Dictionary Value**: set `events` to *Repeat Results* (from step 15) in *Dictionary* (from step 16). Then add one more **Set Dictionary Value**: set `workouts` to *WorkoutList* in the same Dictionary.
-18. **Base64 Encode** the *Dictionary*. Set **Line Breaks** to **None**.
-19. **Copy to Clipboard**: *Base64 Encoded*.
+16. **Set Dictionary Value**: set `events` to *Repeat Results* (from step 14) in *Dictionary* (from step 15). Then add one more **Set Dictionary Value**: set `workouts` to *WorkoutList* in the same Dictionary.
+17. **Base64 Encode** the *Dictionary*. Set **Line Breaks** to **None**.
+18. **Copy to Clipboard**: *Base64 Encoded*.
 
 **Using it**
 1. Tap **Sync** in the app. Shortcuts opens and runs.
@@ -125,7 +124,7 @@ If your iOS version doesn't offer *Workouts* as a type, skip the last three bull
 
 The first run asks for permission to read Health, Calendar and Reminders. Allow each one.
 
-> **Tip:** If you'd rather open Homegirl in Safari than as a home-screen web app, you can replace step 19 with **URL Encode** followed by **Open URLs** `YOUR-APP-ADDRESS#sync=` + *URL Encoded Text*. Your data then arrives without pasting. This only works in Safari, because iPhone always opens links in Safari, never in home-screen web apps.
+> **Tip:** If you'd rather open Homegirl in Safari than as a home-screen web app, you can replace step 18 with **URL Encode** followed by **Open URLs** `YOUR-APP-ADDRESS#sync=` + *URL Encoded Text*. Your data then arrives without pasting. This only works in Safari, because iPhone always opens links in Safari, never in home-screen web apps.
 
 ## 4. Shortcut 2: "Morning Rundown"
 
@@ -149,16 +148,17 @@ The notification appears as coming from Shortcuts. Tap and hold it to read the w
 
 ## Weather
 
-The **Weather** card at the top is set to Bedford-Stuyvesant, Brooklyn (11221). It shows:
-- the temperature and "feels like" temperature
-- today's high and low, chance of rain, wind and humidity
-- the next 6 hours
+The **Weather** card follows your location, shown as the 📍 chip, with **Bed-Stuy** saved one tap away. Tap **+** on the card to search for and add more places, like a city you're traveling to.
 
-Tap a future day in the week strip to see that day's forecast. Weather comes from Open-Meteo, which is free and needs no key, and refreshes every 15 minutes while the app is open. To change the location, open the card's ••• menu, where you can also tap **Use my current location**.
+The first time, your iPhone asks whether Homegirl can use your location. Choose **Allow While Using App**. If you say no, the card shows Bed-Stuy instead.
+
+To remove places, turn off **Follow my location**, or switch units, use the card's ••• menu. Weather comes from Open-Meteo, which is free and needs no key, and refreshes every 15 minutes while the app is open.
 
 ## 5. Train times
 
-The **Trains** widget is set to **Gates Av (J/Z)** and shows the next trains in both directions. It uses the MTA's free live feed, so there's no key to set up. It refreshes every 30 seconds while the app is open.
+The **Trains** card is pinned to **Gates Av (J/Z)**. It shows the next trains toward Manhattan first, then toward Jamaica.
+
+Tap **📍 Nearby stations & search** at the bottom of the card to see live trains at the stations closest to you, or to search any station by name. Tap **Pin** on a station to add it to Today as its own Trains card. It uses the MTA's free live feed, so there's no key to set up. It refreshes every 30 seconds while the app is open.
 
 To add another station:
 1. Tap **+ → New widget → Train times**.

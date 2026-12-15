@@ -53,11 +53,11 @@ function catFor(type) {
   return { weather: 'top', verse: 'top', calendar: 'productivity', todos: 'productivity', checklist: 'productivity', mta: 'productivity', packages: 'productivity',
     number: 'health', checkin: 'health', exercise: 'health', note: 'health', stocks: 'finances' }[type] || 'productivity';
 }
-const WX_DEFAULT = { place: 'Bedford-Stuyvesant, Brooklyn', lat: 40.6914, lon: -73.9278, unit: 'F' };
+const WX_DEFAULT = { follow: true, places: [{ id: 'home', name: 'Bed-Stuy', lat: 40.6914, lon: -73.9278 }], unit: 'F' };
 const MTA_DEFAULT = { stop: 'J30', feed: 'nyct/gtfs-jz', station: 'Gates Av', dirN: 'Jamaica', dirS: 'Manhattan', count: 3 };
 function defaultState() {
   return {
-    v: 3,
+    v: 4,
     widgets: [
       W('weather', 'Weather', '🌤️', { ...WX_DEFAULT }),
       W('verse', 'Verse of the day', '📖'),
@@ -69,7 +69,6 @@ function defaultState() {
       W('number', 'Steps', '👟', { unit: 'steps', goal: 10000, step: 500, mode: 'value', source: 'steps' }),
       W('exercise', 'Exercise', '🏃'),
       W('number', 'Water', '💧', { unit: 'glasses', goal: 8, step: 1, mode: 'sum', source: 'manual' }),
-      W('number', 'Sleep', '😴', { unit: 'hrs', goal: 8, step: 0.5, mode: 'value', source: 'sleep' }),
       W('checkin', 'Habits', '🔥', { items: [] }),
       W('stocks', 'Stocks', '📈', { symbols: [] }),
     ],
@@ -83,7 +82,10 @@ function defaultState() {
     strava: {},        // {access, refresh, expires, athlete, acts, at, err}
     workouts: [],      // from Apple Health via the sync shortcut: {id, name, type, date, dist (m), time (s), kcal}
     mta: {},           // widgetId -> {at, arr:[{route, dir, t}], err}
-    weather: {},       // widgetId -> {at, data, err}
+    weather: {},       // place key ('here' or place id) -> {at, data, err}
+    wxSel: {},         // widgetId -> selected place key
+    here: null,        // last known location {lat, lon, name, at}
+    stations: null,    // NYC subway station list {at, list:[[id, name, routes, lat, lon, northLabel, southLabel]]}
     sync: { at: null, pending: null },
     settings: { shortcut: 'Homegirl Sync', autoSync: true, autoSyncMins: 30, finnhubKey: '', ship24Key: '', stravaId: '', stravaSecret: '', workCals: '', ctx: 'personal', collapsed: {}, theme: 'auto' },
   };
@@ -100,6 +102,19 @@ function load() {
 function migrate(d) {
   if ((S.v || 1) < 2) migrate2(d);
   if (S.v < 3) { if (!S.widgets.some((w) => w.type === 'weather')) S.widgets.unshift(d.widgets.find((w) => w.type === 'weather')); S.v = 3; }
+  if (S.v < 4) {
+    // v4: weather follows location + saved places; sleep widget removed
+    S.widgets.forEach((w) => {
+      if (w.type === 'weather' && !w.config.places) {
+        const c = w.config; const name = c.place && !/^Bedford-Stuyvesant/.test(c.place) ? c.place.split(',')[0] : 'Bed-Stuy';
+        w.config = { follow: true, unit: c.unit || 'F', places: [{ id: 'home', name, lat: c.lat ?? 40.6914, lon: c.lon ?? -73.9278 }] };
+      }
+    });
+    const sleep = S.widgets.filter((w) => w.type === 'number' && w.config.source === 'sleep');
+    sleep.forEach((w) => delete S.entries[w.id]);
+    S.widgets = S.widgets.filter((w) => !sleep.includes(w));
+    S.v = 4;
+  }
 }
 function migrate2(d) {
   // v1 -> v2: categories, new widgets, weight removed (only if never used)
@@ -332,7 +347,7 @@ const META = {
   todos: (w) => { const r = todosFor(w.id, sel); return `<span class="meta">${r.open.length} left</span>`; },
   checkin: (w) => { const it = w.config.items; if (!it.length) return ''; const n = it.filter((x) => isDone(w, x.id, sel)).length; return `<span class="meta">${n}/${it.length}</span>`; },
   calendar: () => S.sync.at ? `<span class="meta">${relTime(S.sync.at)}</span>` : '',
-  weather: (w) => `<span class="meta">${esc(w.config.place?.split(',')[0] || '')}</span>`,
+  weather: () => '',
   mta: (w) => { const m = S.mta[w.id]; return m?.at ? `<span class="meta">${relTime(m.at)}</span>` : ''; },
   packages: () => `<button class="meta link" data-a="pkg-add">Add</button>`,
   exercise: () => S.strava.access ? `<span class="meta">${S.strava.at ? relTime(S.strava.at) : ''}</span>` : '',
@@ -445,42 +460,20 @@ const RENDER = {
   },
 
   weather(w) {
-    const st = S.weather[w.id]; const d = st?.data; const u = w.config.unit === 'C' ? 'C' : 'F';
-    if (!d) return `<div class="empty">${st?.err ? esc(st.err) : 'Loading weather…'}</div>`;
-    const cur = d.current; const di = Math.max(0, d.daily.time.indexOf(sel));
-    if (sel !== todayKey()) {
-      if (d.daily.time.indexOf(sel) < 0) return '<div class="empty">No forecast for this day.</div>';
-      const [ic, label] = wxInfo(d.daily.weather_code[di], true);
-      return `<div class="wx"><div class="wx-main"><div class="wx-t">${Math.round(d.daily.temperature_2m_max[di])}°<small>/ ${Math.round(d.daily.temperature_2m_min[di])}°</small></div><div class="wx-c">${label}</div>
-        <div class="wx-f">Feels like ${Math.round(d.daily.apparent_temperature_max[di])}° / ${Math.round(d.daily.apparent_temperature_min[di])}°</div></div><div class="wx-ic">${ic}</div></div>
-        <div class="wx-stats"><span>💧 ${d.daily.precipitation_probability_max[di] ?? 0}% rain</span></div>`;
-    }
-    const [ic, label] = wxInfo(cur.weather_code, cur.is_day);
-    const nowH = d.hourly.time.findIndex((t) => t >= cur.time.slice(0, 13));
-    const hours = d.hourly.time.slice(nowH + 1, nowH + 7).map((t, i) => {
-      const k = nowH + 1 + i; const h = new Date(t); const day = h.getHours() >= 7 && h.getHours() < 17;
-      return `<div><small>${h.toLocaleTimeString([], { hour: 'numeric' }).replace(' ', '').toLowerCase()}</small><span>${wxInfo(d.hourly.weather_code[k], day)[0]}</span><b>${Math.round(d.hourly.temperature_2m[k])}°</b>${d.hourly.precipitation_probability[k] >= 30 ? `<em>${d.hourly.precipitation_probability[k]}%</em>` : ''}</div>`;
-    }).join('');
-    return `<div class="wx"><div class="wx-main"><div class="wx-t">${Math.round(cur.temperature_2m)}°<small>${u}</small></div><div class="wx-c">${label}</div>
-        <div class="wx-f">Feels like <b>${Math.round(cur.apparent_temperature)}°</b></div></div><div class="wx-ic">${ic}</div></div>
-      <div class="wx-stats"><span>H ${Math.round(d.daily.temperature_2m_max[di])}° · L ${Math.round(d.daily.temperature_2m_min[di])}°</span><span>💧 ${d.daily.precipitation_probability_max[di] ?? 0}%</span><span>💨 ${Math.round(cur.wind_speed_10m)} ${u === 'C' ? 'km/h' : 'mph'}</span><span>Humidity ${Math.round(cur.relative_humidity_2m)}%</span></div>
-      ${hours ? `<div class="wx-hours">${hours}</div>` : ''}`;
+    const k = wxKey(w); const st = S.weather[k]; const d = st?.data; const u = w.config.unit === 'C' ? 'C' : 'F';
+    const chips = wxChips(w, k);
+    if (!d) return chips + `<div class="empty">${st?.err ? esc(st.err) : 'Loading weather…'}</div>`;
+    return chips + (st.note ? `<div class="hint" style="margin:-4px 0 8px">${esc(st.note)}</div>` : '') + wxBody(w, d, u);
   },
+
 
   mta(w) {
     const c = w.config; const m = S.mta[w.id];
     if (!c.stop) return `<div class="empty">Pick a station. <button data-a="edit-widget" data-id="${w.id}">Set up</button></div>`;
     if (sel !== todayKey()) return '<div class="empty">Live times show on today’s page.</div>';
-    if (!m) return '<div class="empty">Loading arrivals…</div>';
-    const now = Date.now() / 1000;
-    const dirs = [['N', c.dirN || 'Uptown'], ['S', c.dirS || 'Downtown']];
-    return `${c.station ? `<div class="hint" style="margin:-4px 0 10px">${esc(c.station)}</div>` : ''}` + dirs.map(([d, label]) => {
-      const list = (m.arr || []).filter((a) => a.dir === d && a.t >= now - 20).sort((a, b) => a.t - b.t).slice(0, c.count || 3);
-      return `<div class="dir"><div class="dir-h">To ${esc(label)}</div><div class="arr">${list.length ? list.map((a, i) => {
-        const mins = Math.max(0, Math.floor((a.t - now) / 60));
-        return `<span class="${i === 0 ? 'first' : ''}">${bullet(a.route)}${mins < 1 ? 'Now' : `${mins}<small>min</small>`}</span>`;
-      }).join('') : `<span style="font-weight:500;color:var(--text-2);padding:0 12px">${m.err ? esc(m.err) : 'No trains scheduled'}</span>`}</div></div>`;
-    }).join('');
+    const nearbyLink = `<button class="near-btn" data-a="nearby">📍 Nearby stations &amp; search</button>`;
+    if (!m) return '<div class="empty">Loading arrivals…</div>' + nearbyLink;
+    return `${c.station ? `<div class="hint" style="margin:-4px 0 10px">${esc(c.station)}</div>` : ''}` + arrivalsHTML(m.arr, c.dirN || 'Uptown', c.dirS || 'Downtown', c.count || 3, m.err) + nearbyLink;
   },
 
   packages() {
@@ -683,16 +676,22 @@ function openSheet(html, onMount) {
   closeSheet(true);
   const bd = document.createElement('div'); bd.className = 'backdrop'; bd.dataset.a = 'close-sheet';
   const sh = document.createElement('div'); sh.className = 'sheet'; sh.setAttribute('role', 'dialog');
-  sh.innerHTML = `<div class="grab"></div>${html}`;
+  sh.innerHTML = `<div class="grab"></div><button class="sheet-x" data-a="close-sheet" aria-label="Close">${ICON.x}</button>${html}`;
   document.body.append(bd, sh);
   requestAnimationFrame(() => { bd.classList.add('show'); sh.classList.add('show'); });
+  // swipe down to close (only when the sheet is scrolled to the top)
+  let y0 = null, dy = 0;
+  sh.addEventListener('touchstart', (e) => { if (sh.scrollTop <= 0 && !/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) { y0 = e.touches[0].clientY; dy = 0; sh.style.transition = 'none'; } }, { passive: true });
+  sh.addEventListener('touchmove', (e) => { if (y0 == null) return; dy = Math.max(0, e.touches[0].clientY - y0); if (dy > 0) sh.style.transform = `translateY(${dy}px)`; }, { passive: true });
+  sh.addEventListener('touchend', () => { if (y0 == null) return; sh.style.transition = ''; if (dy > 90) closeSheet(); else sh.style.transform = ''; y0 = null; });
   onMount && onMount(sh);
   return sh;
 }
 function closeSheet(instant) {
+  nearbyOpen = false;
   document.querySelectorAll('.sheet, .backdrop').forEach((el) => {
     if (instant) return el.remove();
-    el.classList.remove('show'); setTimeout(() => el.remove(), 280);
+    el.style.transform = ''; el.classList.remove('show'); setTimeout(() => el.remove(), 280);
   });
 }
 
@@ -723,11 +722,10 @@ function widgetForm(w, isNew) {
     <div class="field"><label>Icon</label><div class="emojis">${[w.icon, ...EMOJIS.filter((e) => e !== w.icon)].slice(0, 32).map((e) => `<button type="button" class="${e === w.icon ? 'on' : ''}" data-emoji="${e}">${e}</button>`).join('')}</div><input type="hidden" name="icon" value="${esc(w.icon)}"></div>
     <div class="field"><label>Section</label><select name="cat">${[['top', 'Pinned to top'], ...CATS].map(([v, l]) => `<option value="${v}" ${(w.cat || catFor(t)) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`;
   if (t === 'weather') {
-    f += `<div class="field"><label>Place name</label><input name="place" value="${esc(c.place || '')}"></div>
-      <div class="two"><div class="field"><label>Latitude</label><input name="lat" inputmode="decimal" value="${esc(c.lat ?? '')}"></div>
-      <div class="field"><label>Longitude</label><input name="lon" inputmode="decimal" value="${esc(c.lon ?? '')}"></div></div>
-      <div class="field"><label>Units</label><select name="unit"><option value="F" ${c.unit !== 'C' ? 'selected' : ''}>Fahrenheit, mph</option><option value="C" ${c.unit === 'C' ? 'selected' : ''}>Celsius, km/h</option></select></div>
-      <button type="button" class="btn ghost" data-a="wx-here" style="margin-top:0">Use my current location</button>`;
+    f += `<label class="toggle"><span>Follow my location<br><small style="color:var(--text-3)">Shows weather wherever you are, with your saved places one tap away</small></span><input type="checkbox" name="follow" ${c.follow !== false ? 'checked' : ''}></label>
+      <div class="field"><label>Saved places</label><div class="chips" id="chips">${(c.places || []).map((p) => `<span class="chip">${esc(p.name)}<button type="button" data-rm="${esc(p.id)}" aria-label="Remove">${ICON.x}</button></span>`).join('')}</div>
+      <div class="hint" style="margin-top:6px">Add places with the + on the weather card.</div></div>
+      <div class="field"><label>Units</label><select name="unit"><option value="F" ${c.unit !== 'C' ? 'selected' : ''}>Fahrenheit, mph</option><option value="C" ${c.unit === 'C' ? 'selected' : ''}>Celsius, km/h</option></select></div>`;
   } else if (t === 'mta') {
     f += `<div class="two"><div class="field"><label>Station name</label><input name="station" value="${esc(c.station || '')}"></div>
       <div class="field"><label>Station ID</label><input name="stop" value="${esc(c.stop || '')}" autocapitalize="characters" placeholder="e.g. J30"></div></div>
@@ -790,6 +788,7 @@ function mountWidgetForm(sh) {
     sh.querySelector('#chips').addEventListener('click', (e) => {
       const b = e.target.closest('[data-rm]'); if (!b) return;
       if (draft.type === 'stocks') draft.config.symbols = draft.config.symbols.filter((s) => s !== b.dataset.rm);
+      else if (draft.type === 'weather') { draft.config.places = draft.config.places.filter((p) => p.id !== b.dataset.rm); b.closest('.chip').remove(); return; }
       else draft.config.items = draft.config.items.filter((it) => it.id !== b.dataset.rm);
       redraw();
     });
@@ -801,8 +800,7 @@ function submitWidget(form) {
   const c = w.config;
   w.cat = fd.get('cat') || w.cat || catFor(w.type);
   if (w.type === 'weather') {
-    c.place = fd.get('place').trim(); c.lat = num(fd.get('lat')) ?? c.lat; c.lon = num(fd.get('lon')) ?? c.lon; c.unit = fd.get('unit');
-    delete S.weather[w.id];
+    c.follow = !!fd.get('follow'); c.unit = fd.get('unit');
   } else if (w.type === 'mta') {
     c.station = fd.get('station').trim(); c.stop = fd.get('stop').trim().toUpperCase(); c.feed = fd.get('feed'); c.dirN = fd.get('dirN').trim(); c.dirS = fd.get('dirS').trim();
     delete S.mta[w.id];
@@ -864,6 +862,24 @@ function sheetQuick() {
     ${nums.map((w) => `<button data-a="quick-num" data-wid="${w.id}"><span class="e">${esc(w.icon)}</span><span><b>Log ${esc(w.title.toLowerCase())}</b><small>${esc(w.config.unit || '')}</small></span></button>`).join('')}
     <button data-a="new-widget"><span class="e">✨</span><span><b>New widget</b><small>Track something new</small></span></button>
   </div>`);
+}
+
+function sheetPlaceSearch(w) {
+  openSheet(`<h2>Add a place</h2><div class="add-row"><span class="ic">🔎</span><input id="pl-q" placeholder="City, neighborhood or ZIP" autocomplete="off" enterkeyhint="search"></div><div id="pl-res" style="margin-top:10px"></div>`, (sh) => {
+    const q = sh.querySelector('#pl-q'); let t;
+    setTimeout(() => q.focus(), 300);
+    q.addEventListener('input', () => {
+      clearTimeout(t); t = setTimeout(async () => {
+        const v = q.value.trim(); const box = sh.querySelector('#pl-res');
+        if (v.length < 2) { box.innerHTML = ''; return; }
+        try {
+          const r = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(v)}&count=8&language=en&format=json`);
+          const j = await r.json(); const res = j.results || [];
+          box.innerHTML = res.length ? `<div class="card" style="padding:4px 14px">${res.map((p) => `<button class="st-row" data-a="wx-place" data-wid="${w.id}" data-name="${esc(p.name)}" data-lat="${p.latitude}" data-lon="${p.longitude}"><span class="txt">${esc(p.name)}<small>${esc([p.admin1, p.country_code === 'US' ? '' : p.country].filter(Boolean).join(', '))}</small></span></button>`).join('')}</div>` : '<div class="empty">No places found.</div>';
+        } catch (e) { box.innerHTML = '<div class="empty">Couldn’t search right now.</div>'; }
+      }, 300);
+    });
+  });
 }
 
 function sheetGuide() {
@@ -1043,9 +1059,9 @@ async function refreshMTA(force = false) {
     if (mtaBusy[w.id] || (!force && m?.at && Date.now() - new Date(m.at) < 25000)) continue;
     mtaBusy[w.id] = true;
     try {
-      const r = await fetch('https://api-endpoint.mta.info/Dataservice/mtagtfsfeeds/' + encodeURIComponent(w.config.feed));
-      if (!r.ok) throw new Error('MTA feed error ' + r.status);
-      const arr = parseArrivals(new Uint8Array(await r.arrayBuffer()), w.config.stop);
+      const feeds = w.config.routes ? feedsFor(w.config.routes) : [w.config.feed];
+      const arr = [];
+      for (const f of feeds) arr.push(...parseArrivals(await feedBytes(f), w.config.stop));
       S.mta[w.id] = { at: new Date().toISOString(), arr, err: null };
     } catch (e) { S.mta[w.id] = { ...(m || {}), err: e.message === 'Failed to fetch' || e.message === 'Load failed' ? 'Offline' : e.message }; }
     mtaBusy[w.id] = false;
@@ -1054,6 +1070,56 @@ async function refreshMTA(force = false) {
 }
 
 // ---------- weather (Open-Meteo, no key) ----------
+function wxBody(w, d, u) {
+    const cur = d.current; const di = Math.max(0, d.daily.time.indexOf(sel));
+    if (sel !== todayKey()) {
+      if (d.daily.time.indexOf(sel) < 0) return '<div class="empty">No forecast for this day.</div>';
+      const [ic, label] = wxInfo(d.daily.weather_code[di], true);
+      return `<div class="wx"><div class="wx-main"><div class="wx-t">${Math.round(d.daily.temperature_2m_max[di])}°<small>/ ${Math.round(d.daily.temperature_2m_min[di])}°</small></div><div class="wx-c">${label}</div>
+        <div class="wx-f">Feels like ${Math.round(d.daily.apparent_temperature_max[di])}° / ${Math.round(d.daily.apparent_temperature_min[di])}°</div></div><div class="wx-ic">${ic}</div></div>
+        <div class="wx-stats"><span>💧 ${d.daily.precipitation_probability_max[di] ?? 0}% rain</span></div>`;
+    }
+    const [ic, label] = wxInfo(cur.weather_code, cur.is_day);
+    const nowH = d.hourly.time.findIndex((t) => t >= cur.time.slice(0, 13));
+    const hours = d.hourly.time.slice(nowH + 1, nowH + 7).map((t, i) => {
+      const k = nowH + 1 + i; const h = new Date(t); const day = h.getHours() >= 7 && h.getHours() < 17;
+      return `<div><small>${h.toLocaleTimeString([], { hour: 'numeric' }).replace(' ', '').toLowerCase()}</small><span>${wxInfo(d.hourly.weather_code[k], day)[0]}</span><b>${Math.round(d.hourly.temperature_2m[k])}°</b>${d.hourly.precipitation_probability[k] >= 30 ? `<em>${d.hourly.precipitation_probability[k]}%</em>` : ''}</div>`;
+    }).join('');
+    return `<div class="wx"><div class="wx-main"><div class="wx-t">${Math.round(cur.temperature_2m)}°<small>${u}</small></div><div class="wx-c">${label}</div>
+        <div class="wx-f">Feels like <b>${Math.round(cur.apparent_temperature)}°</b></div></div><div class="wx-ic">${ic}</div></div>
+      <div class="wx-stats"><span>H ${Math.round(d.daily.temperature_2m_max[di])}° · L ${Math.round(d.daily.temperature_2m_min[di])}°</span><span>💧 ${d.daily.precipitation_probability_max[di] ?? 0}%</span><span>💨 ${Math.round(cur.wind_speed_10m)} ${u === 'C' ? 'km/h' : 'mph'}</span><span>Humidity ${Math.round(cur.relative_humidity_2m)}%</span></div>
+      ${hours ? `<div class="wx-hours">${hours}</div>` : ''}`;
+}
+function wxPlaces(w) { return w.config.places || []; }
+function wxKey(w) {
+  const sel = S.wxSel?.[w.id]; const ps = wxPlaces(w);
+  if (sel === 'here' && w.config.follow) return 'here';
+  if (sel && ps.some((p) => p.id === sel)) return sel;
+  return w.config.follow ? 'here' : (ps[0]?.id || 'here');
+}
+function wxChips(w, k) {
+  const ps = wxPlaces(w);
+  const here = w.config.follow ? [{ id: 'here', name: `📍 ${S.here?.name || 'Here'}` }] : [];
+  const all = [...here, ...ps];
+  if (all.length < 2 && !w.config.follow) return '';
+  return `<div class="wx-chips">${all.map((p) => `<button class="${p.id === k ? 'on' : ''}" data-a="wx-sel" data-wid="${w.id}" data-k="${esc(p.id)}">${esc(p.name)}</button>`).join('')}<button class="add" data-a="wx-add" data-wid="${w.id}" aria-label="Add a place">${ICON.plus}</button></div>`;
+}
+async function reverseName(lat, lon) {
+  try {
+    const r = await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=en`);
+    const j = await r.json();
+    const nyc = /New York/.test(j.city || '') && j.locality;
+    return (nyc ? j.locality : j.city || j.locality || j.principalSubdivision) || 'Here';
+  } catch (e) { return 'Here'; }
+}
+async function wxCoords(w, k) {
+  if (k !== 'here') { const p = wxPlaces(w).find((x) => x.id === k); return p ? { lat: p.lat, lon: p.lon, name: p.name } : null; }
+  const pos = await getPosition(10);
+  const moved = !S.here?.lat || distMi(S.here.lat, S.here.lon, pos.lat, pos.lon) > 1;
+  const name = !moved && S.here?.name ? S.here.name : await reverseName(pos.lat, pos.lon);
+  S.here = { lat: pos.lat, lon: pos.lon, name, at: new Date().toISOString() };
+  return { ...pos, name };
+}
 function wxInfo(code, day = true) {
   const c = Number(code);
   if (c === 0) return [day ? '☀️' : '🌙', day ? 'Sunny' : 'Clear'];
@@ -1072,18 +1138,139 @@ function wxInfo(code, day = true) {
 const wxBusy = {};
 async function refreshWeather(force = false) {
   for (const w of S.widgets.filter((x) => x.type === 'weather' && !x.hidden)) {
-    const st = S.weather[w.id]; const c = w.config;
-    if (wxBusy[w.id] || c.lat == null || (!force && st?.at && Date.now() - new Date(st.at) < 15 * 60000)) continue;
+    let k = wxKey(w); const c = w.config;
+    const st = S.weather[k];
+    if (wxBusy[w.id] || (!force && st?.at && !st.err && Date.now() - new Date(st.at) < 15 * 60000 && st.unit === c.unit)) continue;
     wxBusy[w.id] = true;
+    let note = null;
     try {
+      let at;
+      try { at = await wxCoords(w, k); }
+      catch (e) {
+        // location unavailable: fall back to the first saved place
+        const p = wxPlaces(w)[0]; if (!p) throw e;
+        note = `${e.message} — showing ${p.name}`; k = p.id; at = p;
+      }
       const f = c.unit === 'C' ? '' : '&temperature_unit=fahrenheit&wind_speed_unit=mph';
-      const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${c.lat}&longitude=${c.lon}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,is_day&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,precipitation_probability_max&timezone=auto&forecast_days=7${f}`);
+      const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${at.lat}&longitude=${at.lon}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,is_day&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,precipitation_probability_max&timezone=auto&forecast_days=7${f}`);
       if (!r.ok) throw new Error('Weather unavailable');
-      S.weather[w.id] = { at: new Date().toISOString(), data: await r.json(), err: null };
-    } catch (e) { S.weather[w.id] = { ...(st || {}), err: e.message === 'Failed to fetch' || e.message === 'Load failed' ? 'Offline' : e.message }; }
+      const data = await r.json();
+      S.weather[k] = { at: new Date().toISOString(), data, err: null, unit: c.unit };
+      if (k !== wxKey(w)) S.weather[wxKey(w)] = { at: new Date().toISOString(), data, err: null, note, unit: c.unit };
+    } catch (e) { const kk = wxKey(w); S.weather[kk] = { ...(S.weather[kk] || {}), err: e.message === 'Failed to fetch' || e.message === 'Load failed' ? 'Offline' : e.message }; }
     wxBusy[w.id] = false;
   }
   save(); if (tab === 'today' && quiet()) render();
+}
+
+// ---------- MTA arrivals view + nearby stations ----------
+function dirOrder(nLabel, sLabel) {
+  // Manhattan-bound first; otherwise northbound first
+  const n = ['N', nLabel || 'Uptown'], sd = ['S', sLabel || 'Downtown'];
+  return /manhattan/i.test(sLabel || '') && !/manhattan/i.test(nLabel || '') ? [sd, n] : [n, sd];
+}
+function arrivalsHTML(arr, nLabel, sLabel, count = 3, err) {
+  const now = Date.now() / 1000;
+  return dirOrder(nLabel, sLabel).map(([d, label]) => {
+    const list = (arr || []).filter((a) => a.dir === d && a.t >= now - 20).sort((a, b) => a.t - b.t).slice(0, count);
+    return `<div class="dir"><div class="dir-h">To ${esc(label)}</div><div class="arr">${list.length ? list.map((a, i) => {
+      const mins = Math.max(0, Math.floor((a.t - now) / 60));
+      return `<span class="${i === 0 ? 'first' : ''}">${bullet(a.route)}${mins < 1 ? 'Now' : `${mins}<small>min</small>`}</span>`;
+    }).join('') : `<span style="font-weight:500;color:var(--text-2);padding:0 12px">${err ? esc(err) : 'No trains scheduled'}</span>`}</div></div>`;
+  }).join('');
+}
+const ROUTE_FEED = { A: 'nyct/gtfs-ace', C: 'nyct/gtfs-ace', E: 'nyct/gtfs-ace', H: 'nyct/gtfs-ace', FS: 'nyct/gtfs-ace', B: 'nyct/gtfs-bdfm', D: 'nyct/gtfs-bdfm', F: 'nyct/gtfs-bdfm', M: 'nyct/gtfs-bdfm', G: 'nyct/gtfs-g', J: 'nyct/gtfs-jz', Z: 'nyct/gtfs-jz', N: 'nyct/gtfs-nqrw', Q: 'nyct/gtfs-nqrw', R: 'nyct/gtfs-nqrw', W: 'nyct/gtfs-nqrw', L: 'nyct/gtfs-l', SIR: 'nyct/gtfs-si' };
+function feedsFor(routes) {
+  const out = new Set();
+  String(routes || '').split(/\s+/).filter(Boolean).forEach((r) => { if (ROUTE_FEED[r]) out.add(ROUTE_FEED[r]); else if (r === 'S') { out.add('nyct/gtfs'); out.add('nyct/gtfs-ace'); } else out.add('nyct/gtfs'); });
+  return [...out];
+}
+async function loadStations() {
+  if (S.stations?.list?.length && Date.now() - new Date(S.stations.at) < 30 * 86400000) return S.stations.list;
+  const r = await fetch('https://data.ny.gov/resource/39hk-dx4f.json?$limit=1000&$select=gtfs_stop_id,stop_name,daytime_routes,gtfs_latitude,gtfs_longitude,north_direction_label,south_direction_label');
+  if (!r.ok) throw new Error('Station list unavailable');
+  const j = await r.json();
+  const list = j.map((x) => [x.gtfs_stop_id, x.stop_name, x.daytime_routes || '', +x.gtfs_latitude, +x.gtfs_longitude, x.north_direction_label || 'Uptown', x.south_direction_label || 'Downtown']).filter((x) => x[0] && !isNaN(x[3]));
+  S.stations = { at: new Date().toISOString(), list }; save();
+  return list;
+}
+const feedCache = {};
+async function feedBytes(feed) {
+  const c = feedCache[feed];
+  if (c && Date.now() - c.at < 25000) return c.bytes;
+  const r = await fetch('https://api-endpoint.mta.info/Dataservice/mtagtfsfeeds/' + encodeURIComponent(feed));
+  if (!r.ok) throw new Error('MTA feed error');
+  const bytes = new Uint8Array(await r.arrayBuffer()); feedCache[feed] = { at: Date.now(), bytes }; return bytes;
+}
+async function stationArrivals(st) {
+  const arr = [];
+  for (const f of feedsFor(st[2])) arr.push(...parseArrivals(await feedBytes(f), st[0]));
+  return arr;
+}
+function getPosition(maxAgeMin = 10) {
+  return new Promise((res, rej) => {
+    if (!navigator.geolocation) return rej(new Error('Location isn’t available'));
+    navigator.geolocation.getCurrentPosition((p) => res({ lat: p.coords.latitude, lon: p.coords.longitude }), () => rej(new Error('Location is off for Homegirl')), { timeout: 12000, maximumAge: maxAgeMin * 60000 });
+  });
+}
+function distMi(a, b, c, d) {
+  const R = 3958.8, t = Math.PI / 180; const x = Math.sin((c - a) * t / 2) ** 2 + Math.cos(a * t) * Math.cos(c * t) * Math.sin((d - b) * t / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(x));
+}
+let nearbyOpen = false, nearbyTimer = null, nearbyShown = [];
+async function sheetNearby() {
+  openSheet(`<h2>Trains</h2>
+    <div class="add-row" style="margin-bottom:6px"><span class="ic">🔎</span><input id="st-q" placeholder="Search any station, e.g. Bedford Av" autocomplete="off" enterkeyhint="search"></div>
+    <div id="st-results"></div>
+    <h3 id="near-h">Nearby</h3><div id="near-list"><div class="empty">Finding stations near you…</div></div>`, (sh) => {
+    const q = sh.querySelector('#st-q');
+    q.addEventListener('input', async () => {
+      const v = q.value.trim().toLowerCase(); const box = sh.querySelector('#st-results');
+      if (v.length < 2) { box.innerHTML = ''; return; }
+      let list; try { list = await loadStations(); } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+      const hits = list.filter((x) => x[1].toLowerCase().includes(v) || x[2].toLowerCase().split(' ').includes(v)).slice(0, 8);
+      box.innerHTML = hits.length ? `<div class="card" style="padding:4px 14px">${hits.map((x) => `<button class="st-row" data-a="st-pick" data-id="${esc(x[0])}"><span class="st-b">${x[2].split(' ').map(bullet).join('')}</span><span class="txt">${esc(x[1])}</span></button>`).join('')}</div>` : '<div class="empty">No stations match.</div>';
+    });
+  });
+  nearbyOpen = true; nearbyShown = [];
+  const listEl = () => document.querySelector('#near-list');
+  try {
+    const [stations, pos] = await Promise.all([loadStations(), getPosition(5)]);
+    S.here = { ...(S.here || {}), lat: pos.lat, lon: pos.lon, at: new Date().toISOString() };
+    nearbyShown = stations.map((x) => ({ st: x, d: distMi(pos.lat, pos.lon, x[3], x[4]) })).sort((a, b) => a.d - b.d).slice(0, 4);
+    await drawNearby();
+  } catch (e) {
+    if (listEl()) listEl().innerHTML = `<div class="empty">${esc(e.message)}. You can still search for a station above.${/Location/.test(e.message) ? '<br><small>To allow it: iPhone Settings → Privacy &amp; Security → Location Services → Safari Websites → While Using.</small>' : ''}</div>`;
+  }
+}
+async function drawNearby() {
+  if (!nearbyOpen) return;
+  const blocks = await Promise.all(nearbyShown.map(async ({ st, d }) => {
+    let arr = [], err = null; try { arr = await stationArrivals(st); } catch (e) { err = 'Offline'; }
+    const pinned = S.widgets.some((w) => w.type === 'mta' && w.config.stop === st[0]);
+    return `<div class="card st-card"><div class="st-h"><span class="st-b">${st[2].split(' ').map(bullet).join('')}</span><span class="txt"><b>${esc(st[1])}</b>${d != null ? `<small>${d < 0.1 ? 'Right here' : `${fmtNum(d, 1)} mi · ~${Math.max(1, Math.round(d * 20))} min walk`}</small>` : ''}</span>
+      ${pinned ? '<span class="tag grey">On Today</span>' : `<button class="btn-sm" data-a="st-pin" data-id="${esc(st[0])}">Pin</button>`}</div>${arrivalsHTML(arr, st[5], st[6], 3, err)}</div>`;
+  }));
+  const el = document.querySelector('#near-list'); if (!el) return;
+  el.innerHTML = blocks.join('') || '<div class="empty">No stations found nearby.</div>';
+  clearTimeout(nearbyTimer); nearbyTimer = setTimeout(drawNearby, 30000);
+}
+async function pickStation(id) {
+  const list = await loadStations(); const st = list.find((x) => x[0] === id); if (!st) return;
+  const here = S.here?.lat != null ? distMi(S.here.lat, S.here.lon, st[3], st[4]) : null;
+  nearbyShown = [{ st, d: here }, ...nearbyShown.filter((x) => x.st[0] !== id)].slice(0, 5);
+  const q = document.querySelector('#st-q'); if (q) q.value = ''; const r = document.querySelector('#st-results'); if (r) r.innerHTML = '';
+  const h = document.querySelector('#near-h'); if (h) h.textContent = 'Stations';
+  const el = document.querySelector('#near-list'); if (el) el.innerHTML = '<div class="empty">Loading…</div>';
+  document.querySelector('.sheet')?.scrollTo({ top: 0, behavior: 'smooth' });
+  await drawNearby();
+}
+async function pinStation(id) {
+  const list = await loadStations(); const st = list.find((x) => x[0] === id); if (!st) return;
+  const [feed] = feedsFor(st[2]);
+  const w = W('mta', `Trains · ${st[1]}`, '🚇', { stop: st[0], feed, station: `${st[1]} (${st[2]})`, dirN: st[5], dirS: st[6], count: 3, routes: st[2] });
+  const i = S.widgets.map((x) => x.type).lastIndexOf('mta'); S.widgets.splice(i + 1, 0, w);
+  save(); toast(`${st[1]} added to Today`); refreshMTA(true); drawNearby();
 }
 
 // ---------- packages (Ship24) ----------
@@ -1303,15 +1490,17 @@ document.addEventListener('click', (e) => {
     case 'rate': { const cur = { ...(entry(wid, sel) || {}) }; const v = Number(el.dataset.v); cur.rating = cur.rating === v ? undefined : v; if (cur.rating === undefined) delete cur.rating; setEntry(wid, sel, cur); save(); render(); break; }
     case 'note-edit': sheetNote(widget(wid)); break;
     case 'stocks-refresh': refreshStocks(true); break;
-    case 'wx-here': {
-      const sh = el.closest('.sheet');
-      if (!navigator.geolocation) { toast('Location isn’t available'); break; }
-      navigator.geolocation.getCurrentPosition((pos) => {
-        sh.querySelector('[name=lat]').value = pos.coords.latitude.toFixed(4); sh.querySelector('[name=lon]').value = pos.coords.longitude.toFixed(4);
-        sh.querySelector('[name=place]').value = 'Current location'; toast('Location filled in — tap Save');
-      }, () => toast('Couldn’t get your location'), { timeout: 10000 });
+    case 'wx-sel': S.wxSel = { ...(S.wxSel || {}), [wid]: el.dataset.k }; save(); render(); refreshWeather(); break;
+    case 'wx-add': sheetPlaceSearch(widget(wid)); break;
+    case 'wx-place': {
+      const w = widget(wid); const p = { id: uid(), name: el.dataset.name, lat: +el.dataset.lat, lon: +el.dataset.lon };
+      w.config.places = [...(w.config.places || []), p]; S.wxSel = { ...(S.wxSel || {}), [wid]: p.id };
+      save(); closeSheet(); render(); refreshWeather(true); toast(`${p.name} added`);
       break;
     }
+    case 'nearby': sheetNearby(); break;
+    case 'st-pick': pickStation(el.dataset.id); break;
+    case 'st-pin': pinStation(el.dataset.id); break;
     case 'ctx': S.settings.ctx = el.dataset.v; save(); render(); break;
     case 'collapse': { const c = el.dataset.cat; S.settings.collapsed = { ...(S.settings.collapsed || {}), [c]: !S.settings.collapsed?.[c] }; save(); render(); break; }
     case 'cl-clear': { const w = widget(wid); w.config.items = w.config.items.filter((x) => !x.done); save(); render(); break; }
