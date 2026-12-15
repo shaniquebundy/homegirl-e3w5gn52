@@ -47,7 +47,7 @@ const ICON = {
 
 // ---------- state ----------
 const KEY = 'lifeboard.v1';
-const APP_VERSION = '5 · Dec 14';
+const APP_VERSION = '6 · Dec 14';
 const W = (type, title, icon, config = {}, cat) => ({ id: uid(), type, title, icon, hidden: false, cat: cat || catFor(type), config });
 const CATS = [['productivity', 'Productivity'], ['health', 'Health'], ['finances', 'Finances']];
 function catFor(type) {
@@ -949,10 +949,38 @@ function sheetGuide() {
 
 // ---------- sync with Shortcuts ----------
 function b64utf8(str) { return btoa(unescape(encodeURIComponent(str))); }
+// Shortcuts sometimes copies a list as one JSON object per line instead of a single object.
+function parseJsonLoose(s) {
+  try { return JSON.parse(s); } catch (e) {
+    const parts = s.split(/\n(?=\s*\{)/).map((x) => x.trim()).filter(Boolean);
+    if (parts.length < 1) throw e;
+    const objs = parts.map((x) => JSON.parse(x));
+    const merged = {}; const events = [];
+    for (const o of objs) { if (o && (o.title != null || o.start != null) && o.steps == null) events.push(o); else Object.assign(merged, o); }
+    if (events.length) merged.events = [...(merged.events || []), ...events];
+    return merged;
+  }
+}
+// Reads ISO dates and Shortcuts' default style, e.g. "Dec 17, 2026 at 3:30 PM"
+function parseWhen(v) {
+  if (v == null || v === '') return null;
+  const t = String(v).trim();
+  let d = new Date(t); if (!isNaN(d)) return d;
+  const m = t.match(/([A-Za-z]{3,})\.?\s+(\d{1,2}),?\s+(\d{4})(?:,?\s*(?:at)?\s*(\d{1,2})(?::(\d{2}))?\s*([AaPp][Mm])?)?/);
+  if (m) {
+    const mi = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'].indexOf(m[1].slice(0, 3).toLowerCase());
+    if (mi >= 0) {
+      let h = m[4] != null ? +m[4] : 0; const min = m[5] != null ? +m[5] : 0;
+      if (m[6]) { const pm = /p/i.test(m[6]); if (pm && h < 12) h += 12; if (!pm && h === 12) h = 0; }
+      return new Date(+m[3], mi, +m[2], h, min);
+    }
+  }
+  d = new Date(t.replace(/\s+at\s+/i, ' ')); return isNaN(d) ? null : d;
+}
 function decodePayload(raw) {
   let s = String(raw || '').trim();
   if (!s) return null;
-  if (s.startsWith('{')) return JSON.parse(s);
+  if (s.startsWith('{') || s.startsWith('[')) { const j = parseJsonLoose(s); return Array.isArray(j) ? { events: j } : j; }
   try { s = decodeURIComponent(s); } catch (e) {}
   if (s.trim().startsWith('{')) return JSON.parse(s);
   s = s.replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/');
@@ -994,9 +1022,9 @@ function applySync(data) {
   if (Array.isArray(wos)) {
     const keep = new Map((S.workouts || []).map((w) => [w.id, w]));
     for (const w of wos) {
-      const start = w.start ?? w.Start ?? w.date; const d = new Date(start); if (!start || isNaN(d)) continue;
+      const start = w.start ?? w.Start ?? w.date; const d = parseWhen(start); if (!d) continue;
       const type = String(w.type ?? w.Type ?? 'Workout').trim() || 'Workout';
-      const endD = new Date(w.end ?? w.End ?? '');
+      const endD = parseWhen(w.end ?? w.End) || new Date(NaN);
       const span = !isNaN(endD) && endD > d ? (endD - d) / 1000 : null;
       const secs = durSecs(w.sec, 's') ?? durSecs(w.min ?? w.duration, 'm') ?? span;
       const meters = num(w.m) ?? (num(w.km) != null ? num(w.km) * 1000 : num(w.mi) != null ? num(w.mi) * 1609.34 : null);
@@ -1015,7 +1043,7 @@ function applySync(data) {
   if (evs && !Array.isArray(evs)) evs = [evs];
   if (Array.isArray(evs)) {
     S.events = evs.map((e) => ({
-      title: String(e.title ?? e.Title ?? 'Event'), start: e.start ?? e.Start, end: e.end ?? e.End,
+      title: String(e.title ?? e.Title ?? 'Event'), start: parseWhen(e.start ?? e.Start)?.toISOString(), end: parseWhen(e.end ?? e.End)?.toISOString(),
       allDay: e.allDay === true || e.allDay === 1 || /^(1|true|yes)$/i.test(String(e.allDay ?? '')), cal: e.cal ?? e.calendar ?? '', loc: String(e.loc ?? e.location ?? '').split('\n')[0].trim(),
     })).filter((e) => e.start && !isNaN(new Date(e.start)));
   }
