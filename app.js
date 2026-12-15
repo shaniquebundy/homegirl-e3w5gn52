@@ -47,6 +47,7 @@ const ICON = {
 
 // ---------- state ----------
 const KEY = 'lifeboard.v1';
+const APP_VERSION = '5 · Dec 14';
 const W = (type, title, icon, config = {}, cat) => ({ id: uid(), type, title, icon, hidden: false, cat: cat || catFor(type), config });
 const CATS = [['productivity', 'Productivity'], ['health', 'Health'], ['finances', 'Finances']];
 function catFor(type) {
@@ -716,7 +717,7 @@ function renderSettings() {
     <label class="set btnrow" style="cursor:pointer">Restore from backup<input type="file" accept="application/json,.json" data-a="import" class="hidden"></label>
     <button class="set btnrow red" style="width:100%;text-align:left" data-a="reset">Erase everything</button>
   </div>
-  <div class="hint" style="margin:16px 4px">Everything is stored only on this device. Export a backup now and then. App address for your shortcut:<br><code>${esc(appUrl())}</code></div>`;
+  <div class="hint" style="margin:16px 4px">Homegirl version ${APP_VERSION}.<br>Everything is stored only on this device. Export a backup now and then. App address for your shortcut:<br><code>${esc(appUrl())}</code></div>`;
 }
 
 // ---------- sheets ----------
@@ -1023,7 +1024,9 @@ function applySync(data) {
     S.todos.forEach((t) => { if (p.sent?.includes(t.id)) t.sent = true; if (p.removed?.includes(t.id)) t.cleared = true; });
   }
   S.sync.pending = null; S.sync.at = new Date().toISOString();
-  save(); render(); toast('Synced ✓');
+  save(); render();
+  const got = [rec.steps != null ? `${fmtNum(rec.steps)} steps` : '', rec.exercise != null ? `${rec.exercise} ex min` : '', Array.isArray(evs) ? `${S.events.length} events` : ''].filter(Boolean);
+  toast(got.length ? `Synced ✓ ${got.join(' · ')}` : 'Synced, but no data came through');
 }
 function checkHashSync() {
   const m = location.hash.match(/sync=([^&]+)/);
@@ -1685,7 +1688,11 @@ if (!checkHashSync()) render();
 checkStravaReturn();
 refreshAll();
 setTimeout(maybeAutoSync, 600);
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((r) => r.update()).catch(() => {});
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloaded && !document.querySelector('.sheet')) { reloaded = true; location.reload(); } });
+}
 
 // expose for debugging
 window.__lifeboard = { get state() { return S; }, applySync, decodePayload, buildSyncInput };
