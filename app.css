@@ -430,3 +430,13 @@ svg { display: block; }
 .wx-chips button.on { background: var(--text); color: var(--bg); }
 .wx-chips button.add { width: 30px; padding: 0; display: grid; place-items: center; }
 .wx-chips button.add svg { width: 14px; height: 14px; }
+
+/* Workout logging */
+.wo-types { display: flex; flex-wrap: wrap; gap: 6px; }
+.wo-types label { cursor: pointer; }
+.wo-types input { position: absolute; opacity: 0; pointer-events: none; }
+.wo-types span { display: inline-flex; align-items: center; gap: 5px; height: 36px; padding: 0 12px; border-radius: 99px; background: var(--card); border: 1px solid var(--line); font-size: 14px; font-weight: 550; }
+.wo-types input:checked + span { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
+.nudge { display: block; width: 100%; text-align: left; font-size: 13.5px; color: var(--text-2); background: var(--accent-soft); border-radius: 12px; padding: 10px 12px; margin: 0 0 6px; }
+.nudge b { color: var(--accent); font-weight: 650; margin-left: 4px; }
+.act-row[role=button] { cursor: pointer; }

@@ -96,7 +96,7 @@ This feeds the Exercise card. It includes workouts from your Apple Watch, the Fi
   - `mi`: *Repeat Item → Total Distance*, in miles (leave it blank for workouts without distance)
 - **End Repeat**. Rename *Repeat Results* to *WorkoutList*.
 
-If your iOS version doesn't offer *Workouts* as a type, skip the last three bullets. The Exercise card will still show your exercise minutes.
+If your iOS version doesn't offer *Workouts* as a type, skip the last three bullets. Instead, log workouts in Homegirl with **Log a workout** on the Exercise card: pick the type and add minutes (and miles if it applies). Your exercise minutes from Health still sync, and the card nudges you to log what you did.
 
 **F. Read your calendar**
 12. **Find Calendar Events** where *Start Date* is in the next *7 days*. Set the date range to begin at the start of today.
