@@ -440,3 +440,14 @@ svg { display: block; }
 .nudge { display: block; width: 100%; text-align: left; font-size: 13.5px; color: var(--text-2); background: var(--accent-soft); border-radius: 12px; padding: 10px 12px; margin: 0 0 6px; }
 .nudge b { color: var(--accent); font-weight: 650; margin-left: 4px; }
 .act-row[role=button] { cursor: pointer; }
+
+/* Checklist stores / sections */
+.cl-sec { display: flex; align-items: center; gap: 6px; margin: 14px 0 2px; }
+.cl-sec-h { flex: 1; display: flex; align-items: baseline; gap: 8px; text-align: left; min-height: 32px; align-items: center; }
+.cl-sec-h b { font-size: 13px; font-weight: 650; text-transform: uppercase; letter-spacing: .05em; color: var(--text-2); }
+.cl-sec-h small { font-size: 12px; color: var(--text-3); }
+.cl-sec-h .chev { width: 14px; height: 14px; }
+.cl-sec-h .chev svg { width: 14px; height: 14px; }
+.cl-sec .more { width: 28px; height: 28px; display: grid; place-items: center; }
+.cl-sec .more svg { width: 16px; height: 16px; }
+.add-row .btn-sm { margin-right: -6px; }

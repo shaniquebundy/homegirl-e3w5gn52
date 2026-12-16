@@ -47,7 +47,7 @@ const ICON = {
 
 // ---------- state ----------
 const KEY = 'lifeboard.v1';
-const APP_VERSION = '8 · Dec 16';
+const APP_VERSION = '10 · Dec 16';
 const W = (type, title, icon, config = {}, cat) => ({ id: uid(), type, title, icon, hidden: false, cat: cat || catFor(type), config });
 const CATS = [['productivity', 'Productivity'], ['health', 'Health'], ['finances', 'Finances']];
 function catFor(type) {
@@ -401,26 +401,41 @@ const RENDER = {
 
   checkin(w) {
     const items = w.config.items;
-    if (!items.length) return `<div class="empty">No check-ins yet. <button data-a="edit-widget" data-id="${w.id}">Add one</button></div>`;
+    const addRow = `<form class="add-row" data-f="hb-add" data-wid="${w.id}"><span class="ic">${ICON.plus}</span><input name="t" placeholder="Add a habit" autocomplete="off" enterkeyhint="done"></form>`;
+    if (!items.length) return `<div class="empty" style="margin-bottom:6px">No habits yet. Add as many as you like.</div>${addRow}`;
     return `<div class="rows">${items.map((it) => {
       const on = isDone(w, it.id, sel); const st = streak(w, it.id);
       let dots = ''; for (let i = 6; i >= 0; i--) dots += `<i class="${isDone(w, it.id, addDays(sel, -i)) ? 'on' : ''}"></i>`;
       return `<div class="row"><button class="check ${on ? 'on' : ''}" data-a="checkin" data-wid="${w.id}" data-item="${it.id}" aria-label="Check in">${ICON.check}</button>
-        <div class="txt"><div class="t">${esc(it.text)}</div></div><span class="mini7">${dots}</span><span class="streak">${st ? `🔥 ${st}` : ''}</span></div>`;
-    }).join('')}</div>`;
+        <button class="txt" style="text-align:left" data-a="hb-edit" data-wid="${w.id}" data-item="${it.id}"><div class="t">${esc(it.text)}</div></button><span class="mini7">${dots}</span><span class="streak">${st ? `🔥 ${st}` : ''}</span></div>`;
+    }).join('')}</div>${addRow}`;
   },
 
   checklist(w) {
-    const c = w.config; const items = c.items || [];
+    const c = w.config; const items = c.items || []; const stores = c.stores || [];
+    const word = secWord(w);
     const done = (it) => c.daily ? !!entry(w.id, sel)?.[it.id] : !!it.done;
-    const html = items.map((it) => `<div class="row ${done(it) ? 'done' : ''}">
-      <button class="check ${done(it) ? 'on' : ''}" data-a="cl-toggle" data-wid="${w.id}" data-item="${it.id}">${ICON.check}</button>
-      <div class="txt"><div class="t">${esc(it.text)}</div></div>
-      <button class="more" style="color:var(--text-3);width:28px;height:28px;display:grid;place-items:center" data-a="cl-del" data-wid="${w.id}" data-item="${it.id}" aria-label="Remove">${ICON.x}</button></div>`).join('');
+    const row = (it) => `<div class="row ${done(it) ? 'done' : ''}">
+      <button class="check ${done(it) ? 'on' : ''}" data-a="cl-toggle" data-wid="${w.id}" data-item="${it.id}" aria-label="Check">${ICON.check}</button>
+      <button class="txt" style="text-align:left" data-a="cl-edit" data-wid="${w.id}" data-item="${it.id}"><div class="t">${esc(it.text)}</div></button>
+      <button class="more" style="color:var(--text-3);width:28px;height:28px;display:grid;place-items:center" data-a="cl-del" data-wid="${w.id}" data-item="${it.id}" aria-label="Remove">${ICON.x}</button></div>`;
+    const sorted = (list) => [...list.filter((x) => !done(x)), ...list.filter(done)];
+    const addRow = (sid, ph) => `<form class="add-row" data-f="cl-add" data-wid="${w.id}" data-store="${sid || ''}"><span class="ic">${ICON.plus}</span><input name="t" placeholder="${esc(ph)}" autocomplete="off" enterkeyhint="done"></form>`;
     const n = items.filter(done).length;
-    return `${items.length ? `<div class="bar" style="margin:0 0 8px"><i style="width:${items.length ? (n / items.length) * 100 : 0}%"></i></div>` : ''}<div class="rows">${html}</div>
-      <form class="add-row" data-f="cl-add" data-wid="${w.id}"><span class="ic">${ICON.plus}</span><input name="t" placeholder="Add an item" autocomplete="off" enterkeyhint="done"></form>
-      ${!c.daily && n ? `<div class="hint" style="margin-top:8px">${n} checked · <button class="link" data-a="cl-clear" data-wid="${w.id}">Remove checked</button> · <button class="link" data-a="cl-reset" data-wid="${w.id}">Uncheck all</button></div>` : ''}`;
+    let html = items.length ? `<div class="bar" style="margin:0 0 8px"><i style="width:${(n / items.length) * 100}%"></i></div>` : '';
+    const loose = items.filter((it) => !it.store || !stores.some((st) => st.id === it.store));
+    if (!stores.length) html += `<div class="rows">${sorted(loose).map(row).join('')}</div>${addRow('', 'Add an item')}`;
+    else {
+      if (loose.length) html += `<div class="rows">${sorted(loose).map(row).join('')}</div>`;
+      for (const st of stores) {
+        const its = items.filter((it) => it.store === st.id); const left = its.filter((x) => !done(x)).length;
+        const shut = c.shut?.[st.id];
+        html += `<div class="cl-sec"><button class="cl-sec-h" data-a="cl-shut" data-wid="${w.id}" data-store="${st.id}"><span class="chev ${shut ? 'shut' : ''}">${ICON.chev}</span><b>${esc(st.name)}</b><small>${its.length ? (left ? `${left} left` : 'All got ✓') : 'Empty'}</small></button><button class="more" style="color:var(--text-3)" data-a="cl-store" data-wid="${w.id}" data-store="${st.id}" aria-label="Edit ${esc(word)}">${ICON.dots}</button></div>
+          ${shut ? '' : `<div class="rows">${sorted(its).map(row).join('')}</div>${addRow(st.id, `Add to ${st.name}`)}`}`;
+      }
+    }
+    html += `<div class="hint" style="margin-top:10px">${!c.daily && n ? `${n} checked · <button class="link" data-a="cl-clear" data-wid="${w.id}">Remove checked</button> · <button class="link" data-a="cl-reset" data-wid="${w.id}">Uncheck all</button> · ` : ''}<button class="link" data-a="cl-store" data-wid="${w.id}">+ Add ${esc(word)}</button></div>`;
+    return html;
   },
 
   number(w) {
@@ -795,7 +810,8 @@ function widgetForm(w, isNew) {
       <label class="toggle"><span>Show last value on days with no entry</span><input type="checkbox" name="carry" ${c.carry ? 'checked' : ''}></label>`;
   } else if (t === 'checkin') {
     f += `<div class="field"><label>Check-ins</label><div class="chips" id="chips">${(c.items || []).map((it) => `<span class="chip" data-id="${it.id}">${esc(it.text)}<button type="button" data-rm="${it.id}" aria-label="Remove">${ICON.x}</button></span>`).join('')}</div>
-      <div class="add-row" style="margin-top:8px"><span class="ic">${ICON.plus}</span><input id="chip-in" placeholder="e.g. Read Bible, Vitamins, Stretch" enterkeyhint="done"></div></div>`;
+      <div class="add-row" style="margin-top:8px"><span class="ic">${ICON.plus}</span><input id="chip-in" placeholder="e.g. Read Bible, Vitamins, Stretch" enterkeyhint="done"><button type="button" class="btn-sm" id="chip-add">Add</button></div>
+      <div class="hint" style="margin-top:6px">Add as many as you like, one at a time.</div></div>`;
   } else if (t === 'checklist') {
     f += `<label class="toggle"><span>Resets every day<br><small style="color:var(--text-3)">Like a morning routine</small></span><input type="checkbox" name="daily" ${c.daily ? 'checked' : ''}></label>`;
   } else if (t === 'note') {
@@ -836,8 +852,9 @@ function mountWidgetForm(sh) {
       else draft.config.items.push({ id: uid(), text: v });
       chipIn.value = ''; redraw();
     };
-    chipIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
+    chipIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); chipIn.focus(); } });
     chipIn.addEventListener('blur', add);
+    sh.querySelector('#chip-add')?.addEventListener('click', () => { add(); chipIn.focus(); });
     sh.querySelector('#chips').addEventListener('click', (e) => {
       const b = e.target.closest('[data-rm]'); if (!b) return;
       if (draft.type === 'stocks') draft.config.symbols = draft.config.symbols.filter((s) => s !== b.dataset.rm);
@@ -848,6 +865,10 @@ function mountWidgetForm(sh) {
   }
 }
 function submitWidget(form) {
+  // iPhone's "done" key can submit the form: if they were typing a habit/symbol, add it instead of closing
+  const chipIn = form.querySelector('#chip-in');
+  if (chipIn && chipIn.value.trim() && document.activeElement === chipIn) { chipIn.dispatchEvent(new Event('blur')); chipIn.focus(); return; }
+  if (chipIn && chipIn.value.trim()) chipIn.dispatchEvent(new Event('blur'));
   const fd = new FormData(form); const isNew = form.dataset.new === '1';
   const w = draft; w.title = (fd.get('title') || '').trim() || TYPES[w.type].label; w.icon = fd.get('icon') || w.icon;
   const c = w.config;
@@ -882,6 +903,7 @@ function sheetTodo(t, wid) {
       ${lists.length > 1 ? `<div class="field"><label>List</label><select name="wid">${lists.map((w) => `<option value="${w.id}" ${w.id === t.wid ? 'selected' : ''}>${esc(w.title)}</option>`).join('')}</select></div>` : `<input type="hidden" name="wid" value="${esc(t.wid || lists[0]?.id || '')}">`}
       <div class="hint">To-dos with a due date go to your iPhone's Reminders app on the next sync. With an alert time, Reminders notifies you then.</div>
       <button class="btn" type="submit">${isNew ? 'Add' : 'Save'}</button>
+      ${isNew ? `<button class="btn ghost" type="submit" name="again" value="1">Add &amp; add another</button>` : ''}
       ${!isNew ? `<button class="btn danger" type="button" data-a="todo-del" data-id="${t.id}">Delete</button>` : ''}
     </form>`, (sh) => { if (isNew) setTimeout(() => sh.querySelector('[name=text]').focus(), 300); });
 }
@@ -933,6 +955,36 @@ function sheetPlaceSearch(w) {
       }, 300);
     });
   });
+}
+
+function secWord(w) { return /shop|grocer|store/i.test(w.title || '') || w.icon === '🛒' ? 'store' : 'section'; }
+function sheetStore(w, sid) {
+  const st = (w.config.stores || []).find((x) => x.id === sid); const word = secWord(w);
+  const n = st ? (w.config.items || []).filter((it) => it.store === st.id).length : 0;
+  openSheet(`<h2>${st ? `Edit ${word}` : `Add a ${word}`}</h2><form data-f="cl-store" data-wid="${w.id}" data-store="${st?.id || ''}">
+    <div class="field"><label>${word === 'store' ? 'Store name' : 'Section name'}</label><input name="name" value="${esc(st?.name || '')}" placeholder="${word === 'store' ? 'e.g. Trader Joe’s, Target' : 'e.g. Bathroom, Kitchen'}" required autocomplete="off"></div>
+    <button class="btn" type="submit">${st ? 'Save' : 'Add'}</button>
+    ${st ? `<button class="btn ghost" type="button" data-a="cl-store-move" data-wid="${w.id}" data-store="${st.id}" data-d="-1">Move up</button><button class="btn ghost" type="button" data-a="cl-store-move" data-wid="${w.id}" data-store="${st.id}" data-d="1">Move down</button>
+      <button class="btn danger" type="button" data-a="cl-store-del" data-wid="${w.id}" data-store="${st.id}">Delete ${word}${n ? ` (keeps its ${n} item${n > 1 ? 's' : ''})` : ''}</button>` : ''}</form>`,
+    (sh) => setTimeout(() => sh.querySelector('[name=name]').focus(), 300));
+}
+function sheetClItem(w, iid) {
+  const it = w.config.items.find((x) => x.id === iid); if (!it) return;
+  const stores = w.config.stores || []; const word = secWord(w);
+  openSheet(`<h2>Edit item</h2><form data-f="cl-item" data-wid="${w.id}" data-item="${it.id}">
+    <div class="field"><label>Item</label><input name="text" value="${esc(it.text)}" required autocomplete="off"></div>
+    ${stores.length ? `<div class="field"><label>${word === 'store' ? 'Store' : 'Section'}</label><select name="store"><option value="">None</option>${stores.map((st) => `<option value="${st.id}" ${it.store === st.id ? 'selected' : ''}>${esc(st.name)}</option>`).join('')}</select></div>` : ''}
+    <button class="btn" type="submit">Save</button>
+    <button class="btn danger" type="button" data-a="cl-del" data-wid="${w.id}" data-item="${it.id}">Delete</button></form>`);
+}
+function sheetHabit(w, iid) {
+  const it = w.config.items.find((x) => x.id === iid); if (!it) return;
+  openSheet(`<h2>Edit habit</h2><form data-f="hb-item" data-wid="${w.id}" data-item="${it.id}">
+    <div class="field"><label>Habit</label><input name="text" value="${esc(it.text)}" required autocomplete="off"></div>
+    <button class="btn" type="submit">Save</button>
+    <button class="btn ghost" type="button" data-a="hb-move" data-wid="${w.id}" data-item="${it.id}" data-d="-1">Move up</button>
+    <button class="btn ghost" type="button" data-a="hb-move" data-wid="${w.id}" data-item="${it.id}" data-d="1">Move down</button>
+    <button class="btn danger" type="button" data-a="hb-del" data-wid="${w.id}" data-item="${it.id}">Delete habit</button></form>`);
 }
 
 function sheetGuide() {
@@ -1715,7 +1767,25 @@ document.addEventListener('click', (e) => {
       else it.done = !it.done;
       save(); render(); break;
     }
-    case 'cl-del': { const w = widget(wid); w.config.items = w.config.items.filter((x) => x.id !== el.dataset.item); save(); render(); break; }
+    case 'cl-del': { const w = widget(wid); w.config.items = w.config.items.filter((x) => x.id !== el.dataset.item); save(); if (el.closest('.sheet')) closeSheet(); render(); break; }
+    case 'cl-edit': sheetClItem(widget(wid), el.dataset.item); break;
+    case 'cl-store': sheetStore(widget(wid), el.dataset.store); break;
+    case 'cl-shut': { const w = widget(wid); w.config.shut = { ...(w.config.shut || {}), [el.dataset.store]: !w.config.shut?.[el.dataset.store] }; save(); render(); break; }
+    case 'cl-store-move': {
+      const w = widget(wid); const a = w.config.stores; const i = a.findIndex((x) => x.id === el.dataset.store); const j = i + Number(el.dataset.d);
+      if (j < 0 || j >= a.length) return; [a[i], a[j]] = [a[j], a[i]]; save(); render(); toast('Moved'); break;
+    }
+    case 'cl-store-del': {
+      const w = widget(wid); const sid = el.dataset.store;
+      w.config.stores = (w.config.stores || []).filter((x) => x.id !== sid); w.config.items.forEach((it) => { if (it.store === sid) delete it.store; });
+      save(); closeSheet(); render(); break;
+    }
+    case 'hb-edit': sheetHabit(widget(wid), el.dataset.item); break;
+    case 'hb-move': {
+      const w = widget(wid); const a = w.config.items; const i = a.findIndex((x) => x.id === el.dataset.item); const j = i + Number(el.dataset.d);
+      if (j < 0 || j >= a.length) return; [a[i], a[j]] = [a[j], a[i]]; save(); render(); toast('Moved'); break;
+    }
+    case 'hb-del': { const w = widget(wid); const it = w.config.items.find((x) => x.id === el.dataset.item); if (!confirm(`Delete "${it.text}" and its streak?`)) return; w.config.items = w.config.items.filter((x) => x.id !== it.id); save(); closeSheet(); render(); break; }
     case 'cl-reset': { const w = widget(wid); w.config.items.forEach((x) => (x.done = false)); save(); render(); break; }
     case 'num-step': {
       const w = widget(wid); const c = w.config; const d = Number(el.dataset.d) * (c.step || 1);
@@ -1772,6 +1842,11 @@ document.addEventListener('click', (e) => {
   }
 });
 
+function refocus(selector) {
+  const i = document.querySelector(selector); if (!i) return;
+  i.focus({ preventScroll: true }); // same tap/return as the add, so iPhone keeps the keyboard up
+  i.scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
 document.addEventListener('submit', (e) => {
   const f = e.target.closest('form[data-f]'); if (!f) return;
   e.preventDefault();
@@ -1779,7 +1854,7 @@ document.addEventListener('submit', (e) => {
   if (kind === 'todo-add') {
     const t = (fd.get('t') || '').trim(); if (!t) return;
     S.todos.push({ id: uid(), wid: f.dataset.wid, ctx: ctx(), client: ctx() === 'work' ? (f.dataset.client || null) : null, text: t, done: false, due: sel !== todayKey() ? sel : null, time: null, sent: false, created: Date.now() });
-    save(); render(); setTimeout(() => document.querySelector(`form[data-f="todo-add"][data-wid="${f.dataset.wid}"] input`)?.focus(), 0);
+    save(); render(); refocus(`form[data-f="todo-add"][data-wid="${f.dataset.wid}"]${f.dataset.client != null ? `[data-client="${f.dataset.client}"]` : ''} input`);
   } else if (kind === 'client') {
     const name = (fd.get('name') || '').trim(); if (!name) return;
     const id = f.dataset.id;
@@ -1788,8 +1863,26 @@ document.addEventListener('submit', (e) => {
     save(); closeSheet(); render();
   } else if (kind === 'cl-add') {
     const t = (fd.get('t') || '').trim(); if (!t) return;
-    widget(f.dataset.wid).config.items.push({ id: uid(), text: t, done: false });
-    save(); render(); setTimeout(() => document.querySelector(`form[data-f="cl-add"][data-wid="${f.dataset.wid}"] input`)?.focus(), 0);
+    const store = f.dataset.store || undefined;
+    widget(f.dataset.wid).config.items.push({ id: uid(), text: t, done: false, ...(store ? { store } : {}) });
+    save(); render(); refocus(`form[data-f="cl-add"][data-wid="${f.dataset.wid}"][data-store="${store || ''}"] input`);
+  } else if (kind === 'hb-add') {
+    const t = (fd.get('t') || '').trim(); if (!t) return;
+    widget(f.dataset.wid).config.items.push({ id: uid(), text: t });
+    save(); render(); refocus(`form[data-f="hb-add"][data-wid="${f.dataset.wid}"] input`);
+  } else if (kind === 'hb-item') {
+    const w = widget(f.dataset.wid); const it = w.config.items.find((x) => x.id === f.dataset.item); const t = (fd.get('text') || '').trim();
+    if (it && t) it.text = t; save(); closeSheet(); render();
+  } else if (kind === 'cl-store') {
+    const w = widget(f.dataset.wid); const name = (fd.get('name') || '').trim(); if (!name) return;
+    w.config.stores ??= [];
+    if (f.dataset.store) { const st = w.config.stores.find((x) => x.id === f.dataset.store); if (st) st.name = name; }
+    else w.config.stores.push({ id: uid(), name });
+    save(); closeSheet(); render();
+  } else if (kind === 'cl-item') {
+    const w = widget(f.dataset.wid); const it = w.config.items.find((x) => x.id === f.dataset.item); const t = (fd.get('text') || '').trim();
+    if (it && t) { it.text = t; const st = fd.get('store'); if (st) it.store = st; else delete it.store; }
+    save(); closeSheet(); render();
   } else if (kind === 'todo') {
     const id = f.dataset.id; const text = fd.get('text').trim(); if (!text) return;
     const due = fd.get('due') || null; const time = due ? (fd.get('time') || null) : null;
@@ -1799,6 +1892,11 @@ document.addEventListener('submit', (e) => {
       const tc = fd.get('ctx') || t.ctx;
       Object.assign(t, { text, due, time, wid: fd.get('wid') || t.wid, ctx: tc, client: tc === 'work' ? (fd.has('client') ? fd.get('client') || null : t.client) : null });
     } else { const tc = fd.get('ctx') || ctx(); S.todos.push({ id: uid(), wid: fd.get('wid'), ctx: tc, client: tc === 'work' ? (fd.get('client') || null) : null, text, done: false, due, time, sent: false, created: Date.now() }); }
+    if (!id && e.submitter?.name === 'again') {
+      save(); render(); toast('Added — next one');
+      const ti = f.querySelector('[name=text]'); ti.value = ''; f.querySelector('[name=due]').value = ''; f.querySelector('[name=time]').value = ''; ti.focus();
+      return;
+    }
     save(); closeSheet(); render();
     if (due && time) toast('Will go to Reminders on next sync');
   } else if (kind === 'widget') submitWidget(f);
