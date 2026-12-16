@@ -47,24 +47,25 @@ const ICON = {
 
 // ---------- state ----------
 const KEY = 'lifeboard.v1';
-const APP_VERSION = '10 · Dec 16';
+const APP_VERSION = '11 · Dec 16';
 const W = (type, title, icon, config = {}, cat) => ({ id: uid(), type, title, icon, hidden: false, cat: cat || catFor(type), config });
 const CATS = [['productivity', 'Productivity'], ['health', 'Health'], ['finances', 'Finances']];
 function catFor(type) {
-  return { weather: 'top', verse: 'top', calendar: 'productivity', todos: 'productivity', checklist: 'productivity', mta: 'productivity', packages: 'productivity',
+  return { routines: 'productivity', weather: 'top', verse: 'top', calendar: 'productivity', todos: 'productivity', checklist: 'productivity', mta: 'productivity', packages: 'productivity',
     number: 'health', checkin: 'health', exercise: 'health', note: 'health', stocks: 'finances' }[type] || 'productivity';
 }
 const WX_DEFAULT = { follow: true, places: [{ id: 'home', name: 'Bed-Stuy', lat: 40.6914, lon: -73.9278 }], unit: 'F' };
 const MTA_DEFAULT = { stop: 'J30', feed: 'nyct/gtfs-jz', station: 'Gates Av', dirN: 'Jamaica', dirS: 'Manhattan', count: 3 };
 function defaultState() {
   return {
-    v: 4,
+    v: 5,
     widgets: [
       W('weather', 'Weather', '🌤️', { ...WX_DEFAULT }),
       W('verse', 'Verse of the day', '📖'),
       W('calendar', 'Schedule', '📅'),
       W('todos', 'To-dos', '✅'),
       W('checklist', 'Shopping list', '🛒', { items: [], daily: false }),
+      { ...W('routines', 'Routines', '🔁', { items: [] }), id: 'routines-1' },
       W('mta', 'Trains', '🚇', { ...MTA_DEFAULT }),
       W('packages', 'Packages', '📦'),
       W('number', 'Steps', '👟', { unit: 'steps', goal: 10000, step: 500, mode: 'value', source: 'steps' }),
@@ -79,6 +80,8 @@ function defaultState() {
     events: [],        // [{title, start, end, allDay, cal}]
     quotes: {},        // SYM -> {c, d, dp, pc, at, hist:{dateKey: close}}
     clients: [],       // work clients: {id, name, color}
+    routineSent: [],   // routine reminder ids already added to Reminders
+    routineCleared: [],// ...and ones already removed again
     packages: [],      // {id, name, number, milestone, eta, last, carrier, at, deliveredAt, archived, err}
     strava: {},        // {access, refresh, expires, athlete, acts, at, err}
     workouts: [],      // from Apple Health via the sync shortcut: {id, name, type, date, dist (m), time (s), kcal}
@@ -115,6 +118,16 @@ function migrate(d) {
     sleep.forEach((w) => delete S.entries[w.id]);
     S.widgets = S.widgets.filter((w) => !sleep.includes(w));
     S.v = 4;
+  }
+  if (S.v < 5) {
+    // v5: Routines card, placed after the shopping list
+    if (!S.widgets.some((w) => w.type === 'routines')) {
+      const r = d.widgets.find((w) => w.type === 'routines');
+      const i = S.widgets.findIndex((w) => w.type === 'checklist');
+      S.widgets.splice(i >= 0 ? i + 1 : S.widgets.length, 0, r);
+    }
+    S.routineSent ??= []; S.routineCleared ??= [];
+    S.v = 5;
   }
 }
 function migrate2(d) {
@@ -346,6 +359,7 @@ function renderWeek() {
 
 const META = {
   todos: (w) => { const r = todosFor(w.id, sel); return `<span class="meta">${r.open.length} left</span>`; },
+  routines: (w) => { const n = (w.config.items || []).filter((r) => rtDiff(r) <= 0 && r.last !== todayKey()).length; return `<span class="meta">${n ? `${n} due` : ''}</span>`; },
   checkin: (w) => { const it = w.config.items; if (!it.length) return ''; const n = it.filter((x) => isDone(w, x.id, sel)).length; return `<span class="meta">${n}/${it.length}</span>`; },
   calendar: () => S.sync.at ? `<span class="meta">${relTime(S.sync.at)}</span>` : '',
   weather: () => '',
@@ -409,6 +423,28 @@ const RENDER = {
       return `<div class="row"><button class="check ${on ? 'on' : ''}" data-a="checkin" data-wid="${w.id}" data-item="${it.id}" aria-label="Check in">${ICON.check}</button>
         <button class="txt" style="text-align:left" data-a="hb-edit" data-wid="${w.id}" data-item="${it.id}"><div class="t">${esc(it.text)}</div></button><span class="mini7">${dots}</span><span class="streak">${st ? `🔥 ${st}` : ''}</span></div>`;
     }).join('')}</div>${addRow}`;
+  },
+
+  routines(w) {
+    const items = (w.config.items || []).slice();
+    const addBtn = `<button class="near-btn" data-a="rt-new" data-wid="${w.id}">${ICON.plus.replace('<svg', '<svg style="width:13px;height:13px;display:inline;vertical-align:-2px"')} Add routine</button>`;
+    if (!items.length) return `<div class="empty" style="margin-bottom:8px">Things you do on a rhythm. Tap one to start, or add your own.</div>
+      <div class="chips">${RT_SUGGEST.map(([n, e, u]) => `<button class="chip" style="padding-right:12px" data-a="rt-quick" data-wid="${w.id}" data-name="${esc(n)}" data-every="${e}" data-unit="${u}">${esc(n)} · ${rtRhythm({ every: e, unit: u })}</button>`).join('')}</div>${addBtn}`;
+    const t = todayKey();
+    items.sort((a, b) => (a.last === t) - (b.last === t) || rtDiff(a) - rtDiff(b));
+    return `<div class="rows">${items.map((r) => {
+      const d = rtDiff(r), doneToday = r.last === t;
+      const due = rtNext(r);
+      let tag = '', sub = '';
+      if (doneToday) { tag = '<span class="tag green">Done today</span>'; sub = `Next ${fmtDay(parseKey(rtNext(r)).toISOString())}`; }
+      else if (d < 0) { tag = `<span class="tag red">${-d} day${d === -1 ? '' : 's'} overdue</span>`; }
+      else if (d === 0) { tag = '<span class="tag amber">Due today</span>'; }
+      else { sub = d === 1 ? 'Tomorrow' : d < 7 ? `In ${d} days · ${parseKey(due).toLocaleDateString([], { weekday: 'short' })}` : `In ${d} days`; }
+      const last = r.last && !doneToday ? `last ${fmtDay(parseKey(r.last).toISOString())}` : '';
+      return `<div class="row">
+        <button class="check ${doneToday ? 'on' : ''}" data-a="rt-done" data-wid="${w.id}" data-item="${r.id}" aria-label="${doneToday ? 'Undo' : 'Done'}">${ICON.check}</button>
+        <button class="txt" style="text-align:left" data-a="rt-edit" data-wid="${w.id}" data-item="${r.id}"><div class="t">${esc(r.name)}</div><div class="s">${[sub, last, rtRhythm(r)].filter(Boolean).join(' · ')}</div></button>${tag}</div>`;
+    }).join('')}</div>${(() => { const left = RT_SUGGEST.filter(([n]) => !items.some((r) => r.name.toLowerCase() === n.toLowerCase())); return items.length < 6 && left.length ? `<div class="chips" style="margin-top:10px">${left.slice(0, 4).map(([n, e, u]) => `<button class="chip" style="padding-right:12px;opacity:.85" data-a="rt-quick" data-wid="${w.id}" data-name="${esc(n)}" data-every="${e}" data-unit="${u}">+ ${esc(n)}</button>`).join('')}</div>` : ''; })()}${addBtn}`;
   },
 
   checklist(w) {
@@ -775,6 +811,7 @@ const TYPES = {
   weather: { label: 'Weather', emoji: '🌤️', desc: 'Current conditions, feels-like and today’s forecast' },
   mta: { label: 'Train times', emoji: '🚇', desc: 'Live NYC subway arrivals at a station' },
   packages: { label: 'Package tracker', emoji: '📦', desc: 'Live delivery status (free Ship24 key)' },
+  routines: { label: 'Routines', emoji: '🔁', desc: 'Recurring upkeep: plants, hair, nails, bills' },
   exercise: { label: 'Exercise (Strava)', emoji: '🏃', desc: 'This week’s workouts from Strava' },
 };
 const FEEDS = [['nyct/gtfs-ace', 'A C E'], ['nyct/gtfs-bdfm', 'B D F M'], ['nyct/gtfs-g', 'G'], ['nyct/gtfs-jz', 'J Z'], ['nyct/gtfs-nqrw', 'N Q R W'], ['nyct/gtfs-l', 'L'], ['nyct/gtfs', '1 2 3 4 5 6 7 S'], ['nyct/gtfs-si', 'Staten Island Rwy']];
@@ -987,6 +1024,65 @@ function sheetHabit(w, iid) {
     <button class="btn danger" type="button" data-a="hb-del" data-wid="${w.id}" data-item="${it.id}">Delete habit</button></form>`);
 }
 
+// ---------- routines ----------
+const RT_SUGGEST = [['Water plants', 4, 'day'], ['Wash hair', 3, 'day'], ['Nails', 2, 'week'], ['Change sheets', 1, 'week'], ['Pay rent', 1, 'month']];
+function rtAdd(k, r, n) {
+  if (r.unit === 'month') { const d = parseKey(k); const day = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() + n * r.every); const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate(); d.setDate(Math.min(day, last)); return dkey(d); }
+  return addDays(k, n * r.every * (r.unit === 'week' ? 7 : 1));
+}
+function rtNext(r) {
+  const t = todayKey();
+  if (r.mode === 'flex') return r.last ? rtAdd(r.last, r, 1) : (r.start || t);
+  // fixed: the first scheduled date after the last time it was done (or the start)
+  const base = r.last || addDays(r.start || t, -1);
+  let k = r.start || t, i = 0;
+  while (k <= base && i < 2000) { i++; k = rtAdd(r.start, r, i); }
+  return k;
+}
+function rtDiff(r) { return Math.round((parseKey(rtNext(r)) - parseKey(todayKey())) / 86400000); }
+function rtRhythm(r) {
+  const u = r.unit === 'month' ? 'month' : r.unit === 'week' ? 'week' : 'day';
+  return r.every === 1 ? (u === 'day' ? 'Daily' : u === 'week' ? 'Weekly' : 'Monthly') : `Every ${r.every} ${u}s`;
+}
+function rtOccId(wid, r) { return `r:${r.id}:${rtNext(r)}`; }
+function sheetRoutine(w, rid) {
+  const r = (w.config.items || []).find((x) => x.id === rid) || null; const isNew = !r;
+  const v = r || { name: '', every: 1, unit: 'week', mode: 'flex', start: todayKey(), alert: true, time: '09:00' };
+  openSheet(`<h2>${isNew ? 'New routine' : 'Edit routine'}</h2><form data-f="rt" data-wid="${w.id}" data-item="${r?.id || ''}">
+    <div class="field"><label>What is it?</label><input name="name" value="${esc(v.name)}" placeholder="e.g. Water plants" required autocomplete="off"></div>
+    <div class="two"><div class="field"><label>Every</label><input name="every" type="number" inputmode="numeric" min="1" value="${v.every}"></div>
+      <div class="field"><label>&nbsp;</label><select name="unit">${[['day', 'days'], ['week', 'weeks'], ['month', 'months']].map(([k, l]) => `<option value="${k}" ${v.unit === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div>
+    <div class="field"><label>${isNew ? 'First one due' : 'Schedule starts'}</label><input name="start" type="date" value="${esc(v.start || todayKey())}"></div>
+    <div class="field"><label>When I do it late or early</label><select name="mode">
+      <option value="flex" ${v.mode !== 'fixed' ? 'selected' : ''}>Count from when I did it (hair, nails)</option>
+      <option value="fixed" ${v.mode === 'fixed' ? 'selected' : ''}>Keep the set schedule (rent on the 1st)</option></select></div>
+    <label class="toggle"><span>Remind me on the due day<br><small style="color:var(--text-3)">Through Reminders, next time your iPhone syncs</small></span><input type="checkbox" name="alert" ${v.alert !== false ? 'checked' : ''}></label>
+    <div class="field"><label>Reminder time</label><input name="time" type="time" value="${esc(v.time || '09:00')}"></div>
+    ${!isNew && r.last ? `<div class="hint">Last done ${fmtDay(parseKey(r.last).toISOString())}. Next due ${fmtDay(parseKey(rtNext(r)).toISOString())}.</div>` : ''}
+    <button class="btn" type="submit">${isNew ? 'Add routine' : 'Save'}</button>
+    ${!isNew ? `<button class="btn danger" type="button" data-a="rt-del" data-wid="${w.id}" data-item="${r.id}">Delete routine</button>` : ''}
+  </form>`, (sh) => { if (isNew) setTimeout(() => sh.querySelector('[name=name]').focus(), 300); });
+}
+function routineReminders() {
+  const out = [], current = new Set(); const t = todayKey(); const horizon = addDays(t, 7);
+  for (const w of S.widgets.filter((x) => x.type === 'routines')) for (const r of w.config.items || []) {
+    const due = rtNext(r); const id = `r:${r.id}:${due}`; current.add(id);
+    if (r.alert === false || due > horizon || r.last === due) continue;
+    if ((S.routineSent || []).includes(id)) continue;
+    out.push({ id, title: r.name, due: `${due < t ? t : due}T${r.time || '09:00'}:00`, alert: 1 });
+  }
+  const remove = (S.routineSent || []).filter((id) => !current.has(id) && !(S.routineCleared || []).includes(id));
+  return { reminders: out, remove };
+}
+function markRoutineIds(sent, removed) {
+  let ch = false;
+  for (const id of sent || []) if (String(id).startsWith('r:') && !S.routineSent.includes(id)) { S.routineSent.push(id); ch = true; }
+  for (const id of removed || []) if (String(id).startsWith('r:') && !S.routineCleared.includes(id)) { S.routineCleared.push(id); ch = true; }
+  if (S.routineSent.length > 300) S.routineSent = S.routineSent.slice(-300);
+  if (S.routineCleared.length > 300) S.routineCleared = S.routineCleared.slice(-300);
+  return ch;
+}
+
 function sheetGuide() {
   const name = esc(S.settings.shortcut);
   openSheet(`<h2>Set up syncing</h2><div class="guide">
@@ -1049,6 +1145,8 @@ function buildSyncInput() {
     id: t.id, title: clientOf(t) ? `${clientOf(t).name}: ${t.text}` : t.text, due: `${t.due}T${t.time || '09:00'}:00`, alert: t.time ? 1 : 0,
   }));
   const remove = S.todos.filter((t) => t.done && t.sent && !t.cleared).map((t) => t.id);
+  S.routineSent ??= []; S.routineCleared ??= [];
+  const rt = routineReminders(); reminders.push(...rt.reminders); remove.push(...rt.remove);
   const verses = {};
   for (let i = 0; i < 8; i++) { const k = addDays(todayKey(), i); const v = verseFor(k); verses[k] = `${v.text} — ${v.ref}`; }
   return { reminders, remove, verses, app: appUrl() };
@@ -1114,6 +1212,7 @@ function applySync(data, fromCloud = false) {
   const p = S.sync.pending;
   if (p) {
     S.todos.forEach((t) => { if (p.sent?.includes(t.id)) t.sent = true; if (p.removed?.includes(t.id)) t.cleared = true; });
+    S.routineSent ??= []; S.routineCleared ??= []; markRoutineIds(p.sent, p.removed);
   }
   S.sync.pending = null; S.sync.at = new Date().toISOString();
   save(); render();
@@ -1612,6 +1711,8 @@ async function cloudSync(reason = '') {
     const tp = all.to_phone?.data || {};
     const sent = new Set(tp.sent || []), removed = new Set(tp.removed || []);
     S.todos.forEach((t) => { if (sent.has(t.id) && !t.sent) { t.sent = true; changed = true; } if (removed.has(t.id) && !t.cleared) { t.cleared = true; changed = true; } });
+    S.routineSent ??= []; S.routineCleared ??= [];
+    if (markRoutineIds([...sent], [...removed])) changed = true;
     // 4) push shared data if it differs from the server
     const now = syncedPart(); const h = JSON.stringify(now);
     if (!all.state || !same(now, all.state.data)) {
@@ -1781,6 +1882,21 @@ document.addEventListener('click', (e) => {
       save(); closeSheet(); render(); break;
     }
     case 'hb-edit': sheetHabit(widget(wid), el.dataset.item); break;
+    case 'rt-new': sheetRoutine(widget(wid), null); break;
+    case 'rt-edit': sheetRoutine(widget(wid), el.dataset.item); break;
+    case 'rt-quick': {
+      const w = widget(wid); w.config.items ??= [];
+      w.config.items.push({ id: uid(), name: el.dataset.name, every: +el.dataset.every, unit: el.dataset.unit, mode: el.dataset.unit === 'month' ? 'fixed' : 'flex', start: todayKey(), alert: true, time: '09:00', last: null, history: [] });
+      save(); render(); toast(`${el.dataset.name} added — tap it to adjust`); break;
+    }
+    case 'rt-done': {
+      const w = widget(wid); const r = w.config.items.find((x) => x.id === el.dataset.item); const t = todayKey();
+      r.history ??= [];
+      if (r.last === t) { r.history = r.history.filter((h) => h !== t); r.last = r.history[r.history.length - 1] || null; toast('Undone'); }
+      else { r.history = [...r.history.filter((h) => h !== t), t].slice(-30); r.last = t; toast(`✓ ${r.name} · next ${fmtDay(parseKey(rtNext(r)).toISOString())}`); }
+      save(); render(); break;
+    }
+    case 'rt-del': { const w = widget(wid); const r = w.config.items.find((x) => x.id === el.dataset.item); if (!confirm(`Delete "${r.name}"?`)) return; w.config.items = w.config.items.filter((x) => x.id !== r.id); save(); closeSheet(); render(); break; }
     case 'hb-move': {
       const w = widget(wid); const a = w.config.items; const i = a.findIndex((x) => x.id === el.dataset.item); const j = i + Number(el.dataset.d);
       if (j < 0 || j >= a.length) return; [a[i], a[j]] = [a[j], a[i]]; save(); render(); toast('Moved'); break;
@@ -1870,6 +1986,13 @@ document.addEventListener('submit', (e) => {
     const t = (fd.get('t') || '').trim(); if (!t) return;
     widget(f.dataset.wid).config.items.push({ id: uid(), text: t });
     save(); render(); refocus(`form[data-f="hb-add"][data-wid="${f.dataset.wid}"] input`);
+  } else if (kind === 'rt') {
+    const w = widget(f.dataset.wid); w.config.items ??= [];
+    const rec = { name: String(fd.get('name') || '').trim(), every: Math.max(1, Math.round(num(fd.get('every')) || 1)), unit: fd.get('unit'), mode: fd.get('mode'), start: fd.get('start') || todayKey(), alert: !!fd.get('alert'), time: fd.get('time') || '09:00' };
+    if (!rec.name) return;
+    if (f.dataset.item) Object.assign(w.config.items.find((x) => x.id === f.dataset.item), rec);
+    else w.config.items.push({ id: uid(), ...rec, last: null, history: [] });
+    save(); closeSheet(); render(); toast(f.dataset.item ? 'Saved' : 'Routine added');
   } else if (kind === 'hb-item') {
     const w = widget(f.dataset.wid); const it = w.config.items.find((x) => x.id === f.dataset.item); const t = (fd.get('text') || '').trim();
     if (it && t) it.text = t; save(); closeSheet(); render();
