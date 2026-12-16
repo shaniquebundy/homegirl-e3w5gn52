@@ -126,6 +126,72 @@ The first run asks for permission to read Health, Calendar and Reminders. Allow 
 
 > **Tip:** If you'd rather open Homegirl in Safari than as a home-screen web app, you can replace step 18 with **URL Encode** followed by **Open URLs** `YOUR-APP-ADDRESS#sync=` + *URL Encoded Text*. Your data then arrives without pasting. This only works in Safari, because iPhone always opens links in Safari, never in home-screen web apps.
 
+## Shared sync: iPhone + Mac, no pasting
+
+This gives your iPhone and Mac one shared copy of your Homegirl data, kept in a free private database. It also lets the Homegirl Sync shortcut run on its own in the background. About 20 minutes, once.
+
+### A. Make the free database (Supabase)
+1. Go to **supabase.com**, click **Start your project**, and choose **Continue with GitHub**.
+2. Click **New project**:
+   - **Name:** `homegirl`
+   - **Database password:** click **Generate** and save it somewhere. Homegirl doesn't need it.
+   - **Region:** East US
+   - Click **Create new project** and wait a minute or two.
+3. In the left sidebar, open **SQL Editor**, then click **New query**. Open **supabase-setup.sql** (in this folder), copy all of it, paste it in, and click **Run**. You should see "Success. No rows returned."
+4. Collect two values:
+   - **Project URL**, which looks like `https://abcd1234.supabase.co`. It's under the **Connect** button at the top of your project, or **Project Settings → Data API**.
+   - **Publishable key**, which starts with `sb_publishable_`. It's under **Project Settings → API Keys**.
+
+The publishable key is designed to be public. Your data is protected by a private **vault key** that Homegirl creates and keeps only on your devices and in your shortcut. Without it, the database returns nothing.
+
+### B. Connect your iPhone
+1. In Homegirl, go to **Settings → Set up shared sync**.
+2. Paste the **Project URL** and **Publishable key**, then tap **Connect**.
+3. It says **Connected** and uploads your current data. This first device's data becomes the shared copy.
+
+### C. Connect your Mac
+1. On your iPhone, go to **Settings → Shared sync is on → Copy connection code**. Get the code to your Mac with Notes, AirDrop, or by pasting on the Mac (copy and paste works across your Apple devices).
+2. On your Mac, open Homegirl in Safari and choose **File → Add to Dock** to get its own app window.
+3. In that window, go to **Settings → Set up shared sync**, paste the code into **Connection code**, and click **Connect**.
+
+The Mac replaces whatever it had with your shared data. From then on, changes on either device show on the other within about a minute while Homegirl is open.
+
+### D. Update the Homegirl Sync shortcut (it now talks to the database)
+In Homegirl on your iPhone, open **Settings → Shared sync is on**. The **Copy project URL**, **Copy publishable key** and **Copy vault key** buttons there make the next steps easier.
+
+**At the top:**
+1. Add **Get Contents of URL** and drag it to the very top, above *"Get dictionary from Shortcut Input"*.
+   - **URL:** your project URL followed by `/rest/v1/rpc/hg_get`, for example `https://abcd1234.supabase.co/rest/v1/rpc/hg_get`
+   - Tap the arrow to show more options and set **Method** to **POST**.
+   - **Headers:** add one, with key `apikey` and your publishable key as the value.
+   - **Request Body:** **JSON**. Add two **Text** fields: `k` set to your vault key, and `n` set to `to_phone`.
+2. On *"Get dictionary from **Shortcut Input**"*, tap **Shortcut Input → Clear**, then pick **Contents of URL**.
+
+**At the bottom:**
+1. Delete **Get text from Dictionary** and **Copy Text to clipboard**.
+2. Add **Get Contents of URL**:
+   - **URL:** your project URL followed by `/rest/v1/rpc/hg_put`
+   - **Method:** **POST**
+   - **Headers:** `apikey` = your publishable key
+   - **Request Body:** **JSON**, with three **Text** fields:
+     - `k` = your vault key
+     - `n` = `from_phone`
+     - `d` = choose **Select Variable**, then tap the bubble on *"Set **events** to EventList in Dictionary"*
+
+**Test it:** tap **▶** in the editor. Then open Homegirl. Within a few seconds you'll see *"iPhone data ✓ … steps · … events"*.
+
+### E. Make it run by itself
+In Shortcuts, go to **Automation → + → Create Personal Automation**. Add one automation for each of these, and set each to **Run Immediately** with **Notify When Run** off, running **Homegirl Sync**:
+- **Alarm → Is Stopped** (your morning alarm)
+- **Time of Day:** for example 12:00 PM and 6:00 PM (one automation per time)
+- **Charger → Is Connected** (nightly)
+
+iPhone keeps Health locked while the phone is locked, so a run while it's locked may skip Health that time. Calendar and Reminders still update. Alarm and charger triggers usually happen while you're using the phone.
+
+The **Sync** button in Homegirl still works when you want fresh numbers right now. It runs the shortcut, with no pasting.
+
+Supabase's free plan pauses projects after about a week with no activity. Daily syncs keep it active.
+
 ## 4. Shortcut 2: "Morning Rundown"
 
 1. **Get File** `homegirl-verses.json` from the Shortcuts folder. Turn **Error If Not Found** off.
