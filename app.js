@@ -47,7 +47,7 @@ const ICON = {
 
 // ---------- state ----------
 const KEY = 'lifeboard.v1';
-const APP_VERSION = '11 · Dec 16';
+const APP_VERSION = '12 · Dec 16';
 const W = (type, title, icon, config = {}, cat) => ({ id: uid(), type, title, icon, hidden: false, cat: cat || catFor(type), config });
 const CATS = [['productivity', 'Productivity'], ['health', 'Health'], ['finances', 'Finances']];
 function catFor(type) {
@@ -58,7 +58,7 @@ const WX_DEFAULT = { follow: true, places: [{ id: 'home', name: 'Bed-Stuy', lat:
 const MTA_DEFAULT = { stop: 'J30', feed: 'nyct/gtfs-jz', station: 'Gates Av', dirN: 'Jamaica', dirS: 'Manhattan', count: 3 };
 function defaultState() {
   return {
-    v: 5,
+    v: 6,
     widgets: [
       W('weather', 'Weather', '🌤️', { ...WX_DEFAULT }),
       W('verse', 'Verse of the day', '📖'),
@@ -70,7 +70,7 @@ function defaultState() {
       W('packages', 'Packages', '📦'),
       W('number', 'Steps', '👟', { unit: 'steps', goal: 10000, step: 500, mode: 'value', source: 'steps' }),
       W('exercise', 'Exercise', '🏃'),
-      W('number', 'Water', '💧', { unit: 'glasses', goal: 8, step: 1, mode: 'sum', source: 'manual' }),
+      { ...W('number', 'Water', '💧', { unit: 'glasses', goal: 8, step: 1, mode: 'sum', source: 'manual' }), hidden: true },
       W('checkin', 'Habits', '🔥', { items: [] }),
       W('stocks', 'Stocks', '📈', { symbols: [] }),
     ],
@@ -128,6 +128,11 @@ function migrate(d) {
     }
     S.routineSent ??= []; S.routineCleared ??= [];
     S.v = 5;
+  }
+  if (S.v < 6) {
+    // v6: tile layout; water moves to habits, so hide the Water tracker (history kept)
+    S.widgets.forEach((w) => { if (w.type === 'number' && w.config.source === 'manual' && /water/i.test(w.title)) w.hidden = true; });
+    S.v = 6;
   }
 }
 function migrate2(d) {
@@ -284,11 +289,13 @@ function render() {
   if (tab === 'today') app.innerHTML = renderToday();
   else if (tab === 'trends') app.innerHTML = renderTrends();
   else app.innerHTML = renderSettings();
-  document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
+  document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === (detail ? detailFrom : tab)));
   if (tab === 'today' && editing) initSortable();
 }
 
 function renderToday() {
+  if (!editing && detail && widget(detail)) return renderDetail(widget(detail));
+  if (!editing) { detail = null; sel = todayKey(); }
   const d = parseKey(sel), isToday = sel === todayKey();
   const head = `
   <div class="top">
@@ -301,7 +308,7 @@ function renderToday() {
       <button class="pill icon ${editing ? 'on' : ''}" data-a="toggle-edit" aria-label="Edit layout">${editing ? ICON.check : ICON.pen}</button>
     </div>
   </div>
-  ${renderWeek()}`;
+  ${editing ? renderWeek() : '<div style="height:16px"></div>'}`;
   let banner = '';
   if (S.sync.pending && !editing) {
     banner = `<div class="banner"><div class="grow"><b>Back from Shortcuts?</b><br>Bring in your synced Health &amp; calendar data.</div><button class="btn-sm" data-a="paste-sync">Bring in</button><button class="btn-sm" style="background:none" data-a="cancel-sync" aria-label="Dismiss">${ICON.x}</button></div>`;
@@ -319,6 +326,7 @@ function renderToday() {
         </div>`).join('')}</div>`).join('')}
       <button class="btn ghost" style="margin-top:14px" data-a="new-widget">${ICON.plus} Add widget</button>`;
   }
+  return head + banner + renderTiles();
   const card = (w) => {
     let body = '';
     try { body = (RENDER[w.type] || (() => ''))(w); } catch (e) { console.error(e); body = '<div class="empty">Something went wrong showing this widget.</div>'; }
@@ -340,6 +348,162 @@ function renderToday() {
   if (!vis.length) html = '<div class="card empty">No widgets showing. Tap the pencil to add or unhide some.</div>';
   return head + banner + html;
 }
+
+// ---------- tiles ----------
+let detail = null, detailFrom = 'today'; // widget id open full screen, and the tab it came from
+const TILE_ORDER = { weather: 0, calendar: 0, verse: 1, steps: 2, exercise: 2, mta: 2, todos: 2, small: 3, stocks: 4 };
+const isSteps = (w) => w.type === 'number' && w.config.source === 'steps';
+function tileKind(w) {
+  if (isSteps(w)) return 'steps';
+  if (['weather', 'calendar', 'verse', 'exercise', 'mta', 'todos', 'stocks'].includes(w.type)) return w.type;
+  return 'small';
+}
+const TILE_SIZE = { weather: 'half', calendar: 'half', verse: 'full', steps: 'half', exercise: 'half', mta: 'half', todos: 'half', small: 'small', stocks: 'full' };
+const TILE_HUE = { // [fill, dot] — warm palette, flat
+  weather: ['#ece6dc', '#c9b9a3'], calendar: ['#fbe3d9', '#e0a58f'], verse: ['#1d1c1a', '#1d1c1a'],
+  steps: ['#efdfb6', '#c9a24f'], exercise: ['#f2d3c7', '#c86f55'], mta: ['#dfe8d6', '#7f9a6a'], todos: ['#f5e2cf', '#d49a68'],
+  stocks: ['#dfe8d6', '#7f9a6a'], checklist: ['#f4d9cd', '#cf7f63'], checkin: ['#efdba8', '#c79a3a'], routines: ['#d7e3cc', '#6e8c58'],
+  packages: ['#ead6b9', '#b48a55'], number: ['#e6ddd0', '#a8957c'], note: ['#efd6d0', '#b8766a'] };
+const tileColor = (k) => TILE_HUE[k] || TILE_HUE.mta;
+const DATED = ['calendar', 'todos', 'checkin', 'number', 'exercise', 'checklist', 'note', 'verse'];
+function nextEvents() {
+  const workCals = (S.settings.workCals || '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
+  const t = todayKey(), now = new Date();
+  const today = S.events.filter((e) => { const s = new Date(e.start); if (isNaN(s)) return false; if (e.allDay) { const en = e.end ? new Date(e.end) : s; return dkey(s) <= t && (dkey(en) >= t || dkey(s) === t); } return dkey(s) === t; })
+    .map((e) => ({ ...e, work: workCals.includes(String(e.cal || '').toLowerCase()) }));
+  const timed = today.filter((e) => !e.allDay).sort((a, b) => new Date(a.start) - new Date(b.start));
+  const upcoming = timed.filter((e) => new Date(e.end || e.start) >= now);
+  return { all: today.filter((e) => e.allDay), timed, upcoming };
+}
+function untilText(d) {
+  const m = Math.round((d - Date.now()) / 60000);
+  if (m <= 0) return 'Now';
+  if (m < 60) return `In ${m} min`;
+  const h = Math.floor(m / 60), r = m % 60;
+  return `In ${h}h${r ? ` ${r}m` : ''}`;
+}
+const TILE = {
+  weather(w) {
+    const k = wxKey(w); const st = S.weather[k]; const d = st?.data; const u = w.config.unit === 'C' ? 'C' : 'F';
+    const ps = [...(w.config.follow ? [{ id: 'here', name: S.here?.name || 'Here' }] : []), ...wxPlaces(w)];
+    const cur = ps.find((p) => p.id === k) || ps[0] || { name: 'Weather' };
+    const pill = `<button class="t-loc" data-a="wx-cycle" data-wid="${w.id}" aria-label="Switch place">${k === 'here' ? '📍 ' : ''}${esc(cur.name)}${ps.length > 1 ? ' <span class="car">▾</span>' : ''}</button>`;
+    if (!d) return `${pill}<div class="t-big muted">–°</div><div class="t-sub">${st?.err ? esc(st.err) : 'Loading…'}</div>`;
+    const [ic, label] = wxInfo(d.current.weather_code, d.current.is_day);
+    return `${pill}<div class="t-wx"><div class="t-big">${Math.round(d.current.temperature_2m)}°</div><div class="t-ic">${ic}</div></div>
+      <div class="t-sub">Feels like ${Math.round(d.current.apparent_temperature)}°</div>`;
+  },
+  calendar() {
+    const { all, timed, upcoming } = nextEvents();
+    const head = '<div class="t-lbl">Calendar</div>';
+    if (!S.sync.at) return head + '<div class="t-mid">Sync to see your events</div>';
+    const n = upcoming[0];
+    if (!n) return head + `<div class="t-mid">${timed.length ? 'Done for today' : all.length ? esc(all[0].title) : 'Nothing today'}</div><div class="t-sub">${all.length && timed.length ? esc(all[0].title) : timed.length ? `${timed.length} event${timed.length > 1 ? 's' : ''} today` : 'Free day'}</div>`;
+    const s = new Date(n.start);
+    const rest = upcoming.length - 1;
+    return head + `<div class="t-until">${s <= new Date() ? 'Happening now' : untilText(s)}</div>
+      <div class="t-ev">${esc(n.title)}</div>
+      <div class="t-sub">${fmtTime(s)}${rest ? ` · +${rest} more` : n.work ? ' · Work' : ''}</div>`;
+  },
+  verse() {
+    const v = verseFor(todayKey());
+    if (!v) return '<div class="t-lbl">Verse of the day</div>';
+    return `<div class="t-lbl">Verse of the day</div><p class="t-verse">${esc(v.text)}</p><div class="t-sub"><b>${esc(v.ref)}</b> · KJV</div>`;
+  },
+  steps(w) {
+    const { v } = numberValue(w, todayKey()); const goal = num(w.config.goal);
+    const pct = goal ? Math.min(100, ((v || 0) / goal) * 100) : 0;
+    return `<div class="t-lbl">${esc(w.title)}</div><div class="t-big">${v != null ? fmtNum(v) : '0'}</div>
+      ${goal ? `<div class="t-bar"><i style="width:${pct}%"></i></div><div class="t-sub">${v >= goal ? 'Goal reached 🎉' : `${fmtNum(Math.max(goal - (v || 0), 0))} to go`}</div>` : `<div class="t-sub">${esc(w.config.unit || '')}</div>`}`;
+  },
+  exercise() {
+    const t = todayKey(); const mins = S.health[t]?.exercise;
+    const mon = addDays(t, -((parseKey(t).getDay() + 6) % 7));
+    const acts = workoutList(); const wk = acts.filter((a) => { const k = a.date.slice(0, 10); return k >= mon && k <= addDays(mon, 6); });
+    const today = acts.find((a) => a.date.slice(0, 10) === t);
+    return `<div class="t-lbl">Exercise</div><div class="t-big">${mins != null ? Math.round(mins) : 0}<small>min</small></div>
+      <div class="t-sub">${today ? `${actEmoji(today.type)} ${esc(today.name)}` : `${wk.length} workout${wk.length === 1 ? '' : 's'} this week`}</div>`;
+  },
+  mta(w) {
+    const c = w.config; const m = S.mta[w.id]; const now = Date.now() / 1000;
+    const head = `<div class="t-lbl">${esc(c.station || 'Trains')}</div>`;
+    if (!c.stop) return head + '<div class="t-mid">Pick a station</div>';
+    if (!m) return head + '<div class="t-sub">Loading…</div>';
+    return head + `<div class="t-trains">${dirOrder(c.dirN || 'Uptown', c.dirS || 'Downtown').map(([d, label]) => {
+      const l = (m.arr || []).filter((a) => a.dir === d && a.t >= now - 20).sort((a, b) => a.t - b.t).slice(0, 2);
+      const mins = l.map((a) => Math.max(0, Math.floor((a.t - now) / 60)));
+      return `<div class="t-trd"><div class="t-dir">To ${esc(label)}</div><div class="t-tr">${l[0] ? bullet(l[0].route) : '<span class="t-nob"></span>'}<b>${l.length ? mins.map((x) => (x < 1 ? 'Now' : x)).join(', ') : '–'}</b>${l.length && mins[mins.length - 1] >= 1 ? '<small>min</small>' : ''}</div></div>`;
+    }).join('')}</div>`;
+  },
+  todos(w) {
+    const seg = `<div class="seg t-seg"><button class="${ctx() === 'personal' ? 'on' : ''}" data-a="ctx" data-v="personal">Personal</button><button class="${ctx() === 'work' ? 'on' : ''}" data-a="ctx" data-v="work">Work</button></div>`;
+    const r = todosFor(w.id, todayKey());
+    if (ctx() === 'work') {
+      const cs = S.clients.map((c) => ({ c, n: todosFor(w.id, todayKey(), false, c.id).open.length })).filter((x) => x.n);
+      return seg + `<div class="t-big">${r.open.length}<small>open</small></div>
+        <div class="t-clients">${cs.slice(0, 4).map(({ c, n }) => `<span style="--c1:${clientColor(c.color)[0]};--c2:${clientColor(c.color)[1]}">${esc(c.name)} <b>${n}</b></span>`).join('') || '<span class="t-sub" style="margin:0">All clear</span>'}</div>`;
+    }
+    return seg + `<div class="t-rows">${r.open.slice(0, 2).map((t) => `<div class="t-row"><button class="check" data-a="todo-toggle" data-id="${t.id}" aria-label="Done">${ICON.check}</button><span>${esc(t.text)}</span></div>`).join('') || '<div class="t-mid" style="margin-top:6px">All clear ✓</div>'}</div>
+      ${r.open.length > 2 ? `<div class="t-sub">+${r.open.length - 2} more</div>` : ''}`;
+  },
+  stocks(w) {
+    const syms = w.config.symbols;
+    if (!S.settings.finnhubKey || !syms.length) return '<div class="t-lbl">Stocks</div><div class="t-sub">Tap to set up</div>';
+    return `<div class="t-lbl">Stocks</div><div class="t-stocks">${syms.map((s) => {
+      const q = S.quotes[s]; const cls = !q || q.c == null ? '' : q.d > 0 ? 'up' : q.d < 0 ? 'down' : 'flat';
+      return `<div><span class="sym">${esc(s)}</span><b>${q?.c != null ? q.c.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '…'}</b><span class="chg ${cls}">${q?.c != null ? `${q.dp > 0 ? '+' : ''}${(q.dp ?? 0).toFixed(2)}%` : ''}</span></div>`;
+    }).join('')}</div>`;
+  },
+  small(w) {
+    const t = todayKey(); let big = '', sub = '';
+    if (w.type === 'checklist') { const c = w.config; const left = (c.items || []).filter((it) => !(c.daily ? entry(w.id, t)?.[it.id] : it.done)).length; big = left; sub = left === 1 ? 'item' : 'items'; }
+    else if (w.type === 'checkin') { const it = w.config.items; big = it.length ? `${it.filter((x) => isDone(w, x.id, t)).length}/${it.length}` : '0'; sub = 'today'; }
+    else if (w.type === 'routines') { const n = (w.config.items || []).filter((r) => rtDiff(r) <= 0 && r.last !== t).length; big = n || '✓'; sub = n ? 'due' : 'all set'; }
+    else if (w.type === 'packages') { const n = S.packages.filter((p) => !p.archived && p.milestone !== 'delivered').length; big = n; sub = 'on the way'; }
+    else if (w.type === 'number') { const { v } = numberValue(w, t); big = v != null ? fmtNum(v, w.config.step % 1 ? 1 : 0) : '0'; sub = w.config.unit || ''; }
+    else if (w.type === 'note') { const e = entry(w.id, t) || {}; big = e.rating ? `${e.rating}★` : e.text ? '✎' : '–'; sub = 'today'; }
+    return `<div class="t-ico">${esc(w.icon)}</div><div class="t-num">${big}</div><div class="t-name">${esc(w.title.replace(/ list$/i, ''))}</div><div class="t-small-sub">${esc(sub)}</div>`;
+  },
+};
+function renderTiles() {
+  const vis = S.widgets.filter((w) => !w.hidden).map((w, i) => ({ w, i, k: tileKind(w) }));
+  const SUB = { weather: 0, calendar: 1, steps: 0, exercise: 1, mta: 2, todos: 3, checklist: 0, checkin: 1, routines: 2, packages: 3 };
+  const sub = (x) => SUB[x.k === 'small' ? x.w.type : x.k] ?? 9;
+  vis.sort((a, b) => TILE_ORDER[a.k] - TILE_ORDER[b.k] || sub(a) - sub(b) || a.i - b.i);
+  if (!vis.length) return '<div class="card empty">No widgets showing. Tap the pencil to add or unhide some.</div>';
+  return `<div class="tiles">${vis.map(({ w, k }) => {
+    let body = ''; try { body = TILE[k](w); } catch (e) { console.error(e); body = `<div class="t-lbl">${esc(w.title)}</div>`; }
+    const hue = tileColor(k === 'small' ? w.type : k);
+    return `<div class="tile ${TILE_SIZE[k]} k-${k}${['weather', 'calendar', 'verse'].includes(k) ? '' : ' fill'}" style="--c1:${hue[0]};--c2:${hue[1]}" data-a="open-tile" data-id="${w.id}" role="button" tabindex="0" aria-label="Open ${esc(w.title)}">${body}</div>`;
+  }).join('')}</div>`;
+}
+function renderDetail(w) {
+  const dated = DATED.includes(w.type);
+  const hasCtx = w.type === 'todos' || w.type === 'calendar';
+  let body = ''; try { body = (RENDER[w.type] || (() => ''))(w); } catch (e) { console.error(e); body = '<div class="empty">Something went wrong showing this.</div>'; }
+  return `<div class="d-top">
+      <button class="d-back" data-a="close-tile">${ICON.chev}<span>${detailFrom === 'trends' ? 'Trends' : 'Today'}</span></button>
+      <div class="pills">${META[w.type] ? `<span class="d-meta">${META[w.type](w)}</span>` : ''}<button class="pill icon" data-a="edit-widget" data-id="${w.id}" aria-label="Settings">${ICON.dots}</button></div>
+    </div>
+    <h1 class="title d-title"><span>${esc(w.icon)}</span> ${esc(w.title)}</h1>
+    ${dated ? renderWeek() : '<div style="height:14px"></div>'}
+    ${hasCtx ? `<div class="seg d-seg"><button class="${ctx() === 'personal' ? 'on' : ''}" data-a="ctx" data-v="personal">Personal</button><button class="${ctx() === 'work' ? 'on' : ''}" data-a="ctx" data-v="work">Work</button></div>` : ''}
+    <section class="card d-card" data-wid="${w.id}">${body}</section>
+    <div class="stack" style="margin-top:12px">${trendDetail(w)}</div>`;
+}
+function openTile(id) {
+  detailFrom = tab === 'trends' ? 'trends' : 'today'; tab = 'today';
+  detail = id; sel = todayKey();
+  try { history.pushState({ tile: id }, ''); } catch (e) {}
+  render(); window.scrollTo(0, 0);
+}
+function closeTile(fromPop) {
+  if (!detail) return;
+  detail = null; sel = todayKey(); tab = detailFrom; detailFrom = 'today';
+  if (!fromPop && history.state?.tile) { try { history.back(); } catch (e) {} }
+  render(); window.scrollTo(0, 0);
+}
+window.addEventListener('popstate', () => { if (detail) closeTile(true); });
 
 function renderWeek() {
   const base = parseKey(sel); const dow = (base.getDay() + 6) % 7; // Monday first
@@ -658,46 +822,83 @@ function actEmoji(t) {
 function actEmojiStrava(t) { return { Run: '🏃', TrailRun: '🏃', VirtualRun: '🏃', Ride: '🚴', VirtualRide: '🚴', EBikeRide: '🚴', MountainBikeRide: '🚵', GravelRide: '🚴', Walk: '🚶', Hike: '🥾', Swim: '🏊', WeightTraining: '🏋️', Workout: '💪', Yoga: '🧘', Rowing: '🚣', Elliptical: '⚙️', StairStepper: '🪜', HighIntensityIntervalTraining: '🔥', Pilates: '🧘', Soccer: '⚽️', Tennis: '🎾', Basketball: '🏀' }[t] || '⚡️'; }
 
 // ---------- trends ----------
-function renderTrends() {
-  let html = '<h1 class="page-title">Trends</h1><div class="stack">';
-  const days = 14;
-  for (const w of S.widgets) {
-    if (w.type === 'number') {
-      const c = w.config; const vals = [];
-      for (let i = days - 1; i >= 0; i--) { const k = addDays(todayKey(), -i); vals.push([k, entry(w.id, k) ?? (c.source !== 'manual' ? S.health[k]?.[c.source] : null)]); }
-      const have = vals.filter(([, v]) => v != null).map(([, v]) => v);
-      const avg = have.length ? have.reduce((a, b) => a + b, 0) / have.length : null;
-      html += `<section class="card chart-card"><div class="card-h"><span class="ico">${esc(w.icon)}</span><span class="name">${esc(w.title)}</span><span class="meta">14 days</span></div>
-        <div class="big">${avg != null ? fmtNum(avg, c.step % 1 ? 1 : 0) : '–'} <small>${c.mode === 'sum' || c.source === 'steps' ? 'avg / day' : 'average'}${c.unit ? ' · ' + esc(c.unit) : ''}</small></div>
-        ${barChart(vals, num(c.goal), c.mode === 'value' && c.source === 'weight')}</section>`;
-    } else if (w.type === 'checkin' && w.config.items.length) {
-      html += `<section class="card chart-card"><div class="card-h"><span class="ico">${esc(w.icon)}</span><span class="name">${esc(w.title)}</span><span class="meta">28 days</span></div>`;
-      for (const it of w.config.items) {
-        let cells = '', n = 0;
-        for (let i = 27; i >= 0; i--) { const on = isDone(w, it.id, addDays(todayKey(), -i)); n += on; cells += `<i class="${on ? 'on' : ''}"></i>`; }
-        html += `<div class="hrow"><span>${esc(it.text)}</span><span class="streak">${n}/28 · 🔥 ${streak(w, it.id)}</span></div><div class="grid28">${cells}</div>`;
-      }
-      html += '</section>';
-    } else if (w.type === 'note' && w.config.rating !== false) {
-      const vals = []; for (let i = days - 1; i >= 0; i--) { const k = addDays(todayKey(), -i); vals.push([k, entry(w.id, k)?.rating ?? null]); }
-      const have = vals.filter(([, v]) => v != null).map(([, v]) => v);
-      html += `<section class="card chart-card"><div class="card-h"><span class="ico">${esc(w.icon)}</span><span class="name">${esc(w.title)}</span><span class="meta">14 days</span></div>
-        <div class="big">${have.length ? fmtNum(have.reduce((a, b) => a + b, 0) / have.length, 1) : '–'} <small>average rating</small></div>${barChart(vals, null)}</section>`;
+function trendSeries(w, days = 14) {
+  const vals = []; const t = todayKey();
+  for (let i = days - 1; i >= 0; i--) {
+    const k = addDays(t, -i); let v = null;
+    if (w.type === 'number') v = entry(w.id, k) ?? (w.config.source !== 'manual' ? S.health[k]?.[w.config.source] : null);
+    else if (w.type === 'exercise') v = S.health[k]?.exercise ?? null;
+    else if (w.type === 'checkin') { const it = w.config.items; v = it.length ? Math.round((it.filter((x) => isDone(w, x.id, k)).length / it.length) * 100) : null; }
+    else if (w.type === 'note') v = entry(w.id, k)?.rating ?? null;
+    vals.push([k, v]);
+  }
+  const have = vals.filter(([, v]) => v != null).map(([, v]) => v);
+  const avg = have.length ? have.reduce((a, b) => a + b, 0) / have.length : null;
+  return { vals, avg };
+}
+const hasTrend = (w) => ['number', 'exercise', 'note'].includes(w.type) && !(w.type === 'note' && w.config.rating === false) || (w.type === 'checkin' && w.config.items.length);
+function trendUnit(w) {
+  if (w.type === 'number') { const c = w.config; return `${c.mode === 'sum' || c.source === 'steps' ? 'avg / day' : 'average'}${c.unit ? ' · ' + c.unit : ''}`; }
+  return { exercise: 'min avg / day', checkin: 'of habits done', note: 'average rating' }[w.type] || '';
+}
+function fmtAvg(w, avg) { return avg == null ? '–' : w.type === 'checkin' ? `${Math.round(avg)}%` : fmtNum(avg, w.type === 'note' || (w.config.step % 1) ? 1 : 0); }
+function miniBars(vals, goal) {
+  const have = vals.map(([, v]) => v).filter((v) => v != null);
+  if (!have.length) return '<div class="t-sub" style="margin-top:auto">No data yet</div>';
+  const mx = Math.max(...have, goal || 0) || 1;
+  return `<div class="mini-bars">${vals.map(([, v], i) => `<i class="${i === vals.length - 1 ? 'cur' : ''}" style="height:${v != null ? Math.max(6, (v / mx) * 100) : 4}%;${v == null ? 'opacity:.25' : ''}"></i>`).join('')}</div>`;
+}
+function workoutsTrend() {
+  const all = workoutList(); if (!all.length) return '';
+  const mon0 = addDays(todayKey(), -((new Date().getDay() + 6) % 7));
+  const weeks = [];
+  const inWeek = (m) => { const e = addDays(m, 6); return all.filter((a) => { const k = a.date.slice(0, 10); return k >= m && k <= e; }); };
+  for (let i = 7; i >= 0; i--) { const m = addDays(mon0, -7 * i); weeks.push([m, inWeek(m).reduce((x, a) => x + (a.time || 0), 0) / 60]); }
+  const avg = weeks.slice(0, -1).reduce((x, [, v]) => x + v, 0) / 7;
+  const counts = {}; all.filter((a) => a.date.slice(0, 10) >= addDays(todayKey(), -27)).forEach((a) => { counts[a.name] = (counts[a.name] || 0) + 1; });
+  const mix = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 6);
+  return `<section class="card chart-card"><div class="card-h"><span class="ico">🏃</span><span class="name">Logged workouts</span><span class="meta">8 weeks</span></div>
+    <div class="big">${fmtNum(avg, 0)} <small>min / week average</small></div>${barChart(weeks, null)}
+    ${mix.length ? `<div class="wx-stats" style="margin-top:10px">${mix.map(([n, c]) => `<span>${actEmoji(n)} ${esc(n)} × ${c}</span>`).join('')}</div><div class="hint" style="font-size:12px;margin-top:6px">Last 4 weeks</div>` : ''}</section>`;
+}
+// Full history shown under a tile's detail page
+function trendDetail(w) {
+  if (!hasTrend(w)) return '';
+  let html = '';
+  if (w.type === 'checkin') {
+    html += `<section class="card chart-card"><div class="card-h"><span class="ico">📈</span><span class="name">Last 28 days</span></div>`;
+    for (const it of w.config.items) {
+      let cells = '', n = 0;
+      for (let i = 27; i >= 0; i--) { const on = isDone(w, it.id, addDays(todayKey(), -i)); n += on; cells += `<i class="${on ? 'on' : ''}"></i>`; }
+      html += `<div class="hrow"><span>${esc(it.text)}</span><span class="streak">${n}/28 · 🔥 ${streak(w, it.id)}</span></div><div class="grid28">${cells}</div>`;
     }
+    return '<div class="d-sec">History</div>' + html + '</section>';
   }
-  if (workoutList().length) {
-    const mon0 = addDays(todayKey(), -((new Date().getDay() + 6) % 7));
-    const weeks = [];
-    const inWeek = (m) => { const e = addDays(m, 6); return workoutList().filter((a) => { const k = a.date.slice(0, 10); return k >= m && k <= e; }); };
-    for (let i = 7; i >= 0; i--) { const m = addDays(mon0, -7 * i); weeks.push([m, inWeek(m).reduce((x, a) => x + (a.time || 0), 0) / 60]); }
-    const avg = weeks.slice(0, -1).reduce((x, [, v]) => x + v, 0) / 7;
-    const counts = {}; workoutList().filter((a) => a.date.slice(0, 10) >= addDays(todayKey(), -27)).forEach((a) => { counts[a.name] = (counts[a.name] || 0) + 1; });
-    const mix = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 6);
-    html += `<section class="card chart-card"><div class="card-h"><span class="ico">🏃</span><span class="name">Workouts</span><span class="meta">8 weeks</span></div>
-      <div class="big">${fmtNum(avg, 0)} <small>min / week average</small></div>${barChart(weeks, null)}
-      ${mix.length ? `<div class="wx-stats" style="margin-top:10px">${mix.map(([n, c]) => `<span>${actEmoji(n)} ${esc(n)} × ${c}</span>`).join('')}</div><div class="hint" style="font-size:12px;margin-top:6px">Last 4 weeks</div>` : ''}</section>`;
-  }
-  return html + '</div>';
+  const { vals, avg } = trendSeries(w);
+  html += `<section class="card chart-card"><div class="card-h"><span class="ico">📈</span><span class="name">Last 14 days</span></div>
+    <div class="big">${fmtAvg(w, avg)} <small>${esc(trendUnit(w))}</small></div>${barChart(vals, w.type === 'number' ? num(w.config.goal) : null)}</section>`;
+  if (w.type === 'exercise') html += workoutsTrend();
+  return '<div class="d-sec">History</div>' + html;
+}
+function renderTrends() {
+  const ws = S.widgets.filter((w) => !w.hidden && hasTrend(w));
+  const ord = (w) => (isSteps(w) ? 0 : w.type === 'exercise' ? 1 : w.type === 'checkin' ? 2 : 3);
+  ws.sort((a, b) => ord(a) - ord(b));
+  if (!ws.length) return '<h1 class="page-title">Trends</h1><div class="card empty">Trends appear once you have a few days of data.</div>';
+  return `<h1 class="page-title">Trends</h1><div class="subtitle" style="margin:-6px 2px 16px">Last 14 days · tap a tile for more</div><div class="tiles">${ws.map((w) => {
+    const { vals, avg } = trendSeries(w); const k = isSteps(w) ? 'steps' : w.type;
+    const hue = tileColor(k);
+    let extra = '';
+    if (w.type === 'checkin') { const best = Math.max(0, ...w.config.items.map((it) => streak(w, it.id))); extra = best ? `🔥 ${best}-day best streak going` : ''; }
+    if (w.type === 'exercise') { const n = workoutList().filter((a) => a.date.slice(0, 10) >= addDays(todayKey(), -27)).length; extra = `${n} workout${n === 1 ? '' : 's'} in 4 weeks`; }
+    if (w.type === 'number' && num(w.config.goal)) { const hit = vals.filter(([, v]) => v != null && v >= num(w.config.goal)).length; extra = `Goal hit ${hit} of 14 days`; }
+    const full = w.type === 'checkin';
+    return `<div class="tile ${full ? 'full' : 'half'} trend fill" style="--c1:${hue[0]};--c2:${hue[1]}" data-a="open-tile" data-id="${w.id}" role="button" tabindex="0">
+      <div class="t-lbl">${esc(w.icon)} ${esc(w.title)}</div>
+      <div class="t-big" style="margin-top:8px">${fmtAvg(w, avg)}</div><div class="t-sub" style="margin-top:0">${esc(trendUnit(w))}</div>
+      ${miniBars(vals, w.type === 'number' ? num(w.config.goal) : w.type === 'checkin' ? 100 : null)}
+      ${extra ? `<div class="t-sub">${esc(extra)}</div>` : ''}</div>`;
+  }).join('')}</div>`;
 }
 function barChart(vals, goal, line = false) {
   const have = vals.map(([, v]) => v).filter((v) => v != null);
@@ -1802,9 +2003,17 @@ document.addEventListener('click', (e) => {
   const a = el.dataset.a; const id = el.dataset.id; const wid = el.dataset.wid;
   if (el.tagName === 'INPUT') return;
   switch (a) {
-    case 'tab': tab = el.dataset.tab; editing = false; render(); window.scrollTo(0, 0); break;
+    case 'tab': tab = el.dataset.tab; editing = false; detail = null; detailFrom = 'today'; sel = todayKey(); render(); window.scrollTo(0, 0); break;
+    case 'open-tile': if (!editing) openTile(id); break;
+    case 'close-tile': closeTile(); break;
+    case 'wx-cycle': {
+      const w = widget(wid); const ps = [...(w.config.follow ? ['here'] : []), ...wxPlaces(w).map((p) => p.id)];
+      if (ps.length < 2) { openTile(wid); break; }
+      const k = ps[(ps.indexOf(wxKey(w)) + 1) % ps.length];
+      S.wxSel = { ...(S.wxSel || {}), [wid]: k }; save(); render(); refreshWeather(); break;
+    }
     case 'day': sel = el.dataset.k; render(); break;
-    case 'toggle-edit': editing = !editing; render(); break;
+    case 'toggle-edit': editing = !editing; detail = null; render(); break;
     case 'toggle-edit-go': tab = 'today'; editing = true; render(); break;
     case 'close-sheet': closeSheet(); break;
     case 'sync': runSync(); break;
