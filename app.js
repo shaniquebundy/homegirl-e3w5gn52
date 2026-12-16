@@ -47,7 +47,7 @@ const ICON = {
 
 // ---------- state ----------
 const KEY = 'lifeboard.v1';
-const APP_VERSION = '7 · Dec 14';
+const APP_VERSION = '8 · Dec 16';
 const W = (type, title, icon, config = {}, cat) => ({ id: uid(), type, title, icon, hidden: false, cat: cat || catFor(type), config });
 const CATS = [['productivity', 'Productivity'], ['health', 'Health'], ['finances', 'Finances']];
 function catFor(type) {
@@ -128,7 +128,7 @@ function migrate2(d) {
 }
 let saveTimer;
 function saveNow() { clearTimeout(saveTimer); try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Could not save on this device'); } }
-function save() { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 80); }
+function save() { clearTimeout(saveTimer); saveTimer = setTimeout(() => { saveNow(); cloudSoon(); }, 80); }
 window.addEventListener('pagehide', saveNow);
 const entry = (wid, k) => S.entries[wid]?.[k];
 const setEntry = (wid, k, v) => {
@@ -674,13 +674,17 @@ function calNames() { return [...new Set(S.events.map((e) => e.cal).filter(Boole
 function renderSettings() {
   const s = S.settings;
   return `<h1 class="page-title">Settings</h1>
-  <div class="group-h">Syncing with your iPhone</div>
+  <div class="group-h">Sync across devices</div>
   <div class="group">
-    <div class="set"><span class="k">Last synced</span><span class="v">${relTime(S.sync.at)}</span></div>
+    <button class="set" style="width:100%;text-align:left" data-a="cloud"><span class="k">${cloudOn() ? 'Shared sync is on' : 'Set up shared sync'}<small>${cloudOn() ? esc(cloudStatus) : 'Same data on your iPhone and Mac, and no more pasting'}</small></span><span class="v">›</span></button>
+  </div>
+  <div class="group-h">iPhone Health &amp; Calendar</div>
+  <div class="group">
+    <div class="set"><span class="k">Last iPhone data</span><span class="v">${relTime(S.cloud?.fromAt || S.sync.at)}</span></div>
     <div class="set"><span class="k">Shortcut name<small>Must match the shortcut exactly</small></span><input type="text" data-s="shortcut" value="${esc(s.shortcut)}" autocapitalize="off"></div>
-    <div class="set"><span class="k">Sync when I open the app<small>Only if the last sync is older than the time below</small></span><input type="checkbox" data-s="autoSync" ${s.autoSync ? 'checked' : ''}></div>
-    <div class="set"><span class="k">Minutes between auto-syncs</span><input type="number" inputmode="numeric" data-s="autoSyncMins" value="${esc(s.autoSyncMins)}" style="width:70px"></div>
-    <button class="set btnrow" style="width:100%;text-align:left" data-a="sync">Sync now</button>
+    ${cloudOn() ? '' : `<div class="set"><span class="k">Sync when I open the app<small>Only if the last sync is older than the time below</small></span><input type="checkbox" data-s="autoSync" ${s.autoSync ? 'checked' : ''}></div>
+    <div class="set"><span class="k">Minutes between auto-syncs</span><input type="number" inputmode="numeric" data-s="autoSyncMins" value="${esc(s.autoSyncMins)}" style="width:70px"></div>`}
+    <button class="set btnrow" style="width:100%;text-align:left" data-a="sync">${cloudOn() ? 'Run the shortcut now' : 'Sync now'}</button>
     <button class="set btnrow" style="width:100%;text-align:left" data-a="guide">Shortcut setup guide</button>
   </div>
   <div class="group-h">Personal &amp; work</div>
@@ -998,6 +1002,14 @@ function buildSyncInput() {
   return { reminders, remove, verses, app: appUrl() };
 }
 function runSync(auto = false) {
+  if (cloudOn()) {
+    cloudSync('before-shortcut').finally(() => {
+      S.sync.pending = null; saveNow();
+      if (!auto) toast('Running your shortcut…');
+      setTimeout(() => { location.href = `shortcuts://run-shortcut?name=${encodeURIComponent(S.settings.shortcut)}`; }, 300);
+    });
+    return;
+  }
   const input = buildSyncInput();
   S.sync.pending = { at: new Date().toISOString(), sent: input.reminders.map((r) => r.id), removed: input.remove };
   saveNow();
@@ -1006,7 +1018,7 @@ function runSync(auto = false) {
   render();
   setTimeout(() => { location.href = url; }, auto ? 50 : 350);
 }
-function applySync(data) {
+function applySync(data, fromCloud = false) {
   if (!data || typeof data !== 'object') throw new Error('bad');
   const k = todayKey();
   const h = (data.health && typeof data.health === 'object') ? data.health : data; // nested or flat both work
@@ -1054,7 +1066,8 @@ function applySync(data) {
   S.sync.pending = null; S.sync.at = new Date().toISOString();
   save(); render();
   const got = [rec.steps != null ? `${fmtNum(rec.steps)} steps` : '', rec.exercise != null ? `${rec.exercise} ex min` : '', Array.isArray(evs) ? `${S.events.length} events` : ''].filter(Boolean);
-  toast(got.length ? `Synced ✓ ${got.join(' · ')}` : 'Synced, but no data came through');
+  toast(got.length ? `${fromCloud ? 'iPhone data ✓' : 'Synced ✓'} ${got.join(' · ')}` : 'Synced, but no data came through');
+  if (!fromCloud) cloudSoon(300);
 }
 function checkHashSync() {
   const m = location.hash.match(/sync=([^&]+)/);
@@ -1464,6 +1477,151 @@ function checkStravaReturn() {
   return true;
 }
 
+// ---------- cloud sync (Supabase): one shared copy for iPhone, Mac and the shortcut ----------
+const CONN_KEY = 'homegirl.conn', BASE_KEY = 'homegirl.base';
+const LOCAL_ONLY = ['weather', 'wxSel', 'here', 'stations', 'mta', 'quotes', 'sync', 'cloud'];
+let conn = null; try { conn = JSON.parse(localStorage.getItem(CONN_KEY) || 'null'); } catch (e) {}
+let cloudBusy = false, cloudTimer = null, cloudStatus = conn ? 'Connecting…' : 'Not set up', cloudPushedHash = null;
+const cloudOn = () => !!(conn && conn.url && conn.key && conn.vault);
+function syncedPart(src = S) { const o = {}; for (const k of Object.keys(src)) if (!LOCAL_ONLY.includes(k)) o[k] = src[k]; return JSON.parse(JSON.stringify(o)); }
+function getBase() { try { return JSON.parse(localStorage.getItem(BASE_KEY) || 'null'); } catch (e) { return null; } }
+function setBase(b) { try { localStorage.setItem(BASE_KEY, JSON.stringify(b)); } catch (e) {} }
+async function rpc(fn, body) {
+  const headers = { apikey: conn.key, 'Content-Type': 'application/json' };
+  if (/^eyJ/.test(conn.key)) headers.Authorization = 'Bearer ' + conn.key; // older "anon" keys
+  const r = await fetch(`${conn.url.replace(/\/+$/, '')}/rest/v1/rpc/${fn}`, { method: 'POST', headers, body: JSON.stringify({ k: conn.vault, ...body }) });
+  const t = await r.text(); let j = null; try { j = t ? JSON.parse(t) : null; } catch (e) {}
+  if (!r.ok) throw new Error(j?.message || j?.hint || `Sync server error ${r.status}`);
+  return j;
+}
+// 3-way merge: keep what changed on each side since the last time both agreed (base).
+const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+function mergeVal(base, local, server) {
+  if (same(local, server)) return local;
+  if (same(local, base)) return server;
+  if (same(server, base)) return local;
+  if (Array.isArray(local) && Array.isArray(server) && [...local, ...server].every((x) => isObj(x) && x.id != null)) {
+    const B = new Map((Array.isArray(base) ? base : []).filter((x) => isObj(x)).map((x) => [x.id, x]));
+    const L = new Map(local.map((x) => [x.id, x])), R = new Map(server.map((x) => [x.id, x]));
+    const out = [];
+    for (const x of server) {
+      const l = L.get(x.id), b = B.get(x.id);
+      if (l) out.push(mergeVal(b, l, x));
+      else if (!b || !same(b, x)) out.push(x); // new on the other device, or changed there after you deleted it
+    }
+    for (const x of local) if (!R.has(x.id) && !B.has(x.id)) out.push(x); // new here
+    return out;
+  }
+  if (isObj(local) && isObj(server)) {
+    const b = isObj(base) ? base : {}; const out = {};
+    for (const k of new Set([...Object.keys(local), ...Object.keys(server)])) {
+      const inL = k in local, inR = k in server;
+      if (inL && inR) out[k] = mergeVal(b[k], local[k], server[k]);
+      else if (inL) { if (!(k in b) || !same(b[k], local[k])) out[k] = local[k]; }
+      else if (!(k in b) || !same(b[k], server[k])) out[k] = server[k];
+    }
+    return out;
+  }
+  return local; // both changed the same simple value: this device wins
+}
+function adoptSynced(data) { for (const k of Object.keys(data)) if (!LOCAL_ONLY.includes(k)) S[k] = data[k]; const d = defaultState(); for (const k of Object.keys(d)) if (S[k] == null) S[k] = d[k]; S.settings = { ...d.settings, ...S.settings }; }
+function toPhonePayload() {
+  const p = buildSyncInput(); delete p.app;
+  return p;
+}
+async function cloudSync(reason = '') {
+  if (!cloudOn() || cloudBusy) return;
+  cloudBusy = true;
+  try {
+    const all = await rpc('hg_get_all', {});
+    let changed = false;
+    // 1) shared app data
+    const local = syncedPart(); const base = getBase();
+    if (all.state) {
+      const server = all.state.data || {};
+      // First sync on this device: the cloud copy wins (a new device joins your existing data).
+      const merged = base ? mergeVal(base, local, server) : server;
+      if (!same(merged, local)) { adoptSynced(merged); changed = true; }
+      S.cloud = { ...(S.cloud || {}), rev: all.state.rev };
+      if (same(merged, server)) setBase(server);
+    }
+    // 2) what the shortcut brought in (Health, Calendar)
+    const fp = all.from_phone;
+    if (fp && fp.at && (!S.cloud?.fromAt || new Date(fp.at) > new Date(S.cloud.fromAt))) {
+      let d = fp.data; if (typeof d === 'string') { try { d = decodePayload(d); } catch (e) { d = null; } }
+      if (d && typeof d === 'object' && !Array.isArray(d)) {
+        const inner = d.d && typeof d.d === 'object' ? d.d : d;
+        try { applySync(inner, true); changed = true; } catch (e) {}
+      }
+      S.cloud = { ...(S.cloud || {}), fromAt: fp.at };
+    }
+    // 3) reminders the shortcut already added / removed
+    const tp = all.to_phone?.data || {};
+    const sent = new Set(tp.sent || []), removed = new Set(tp.removed || []);
+    S.todos.forEach((t) => { if (sent.has(t.id) && !t.sent) { t.sent = true; changed = true; } if (removed.has(t.id) && !t.cleared) { t.cleared = true; changed = true; } });
+    // 4) push shared data if it differs from the server
+    const now = syncedPart(); const h = JSON.stringify(now);
+    if (!all.state || !same(now, all.state.data)) {
+      let res = await rpc('hg_put', { n: 'state', d: now, base: all.state ? all.state.rev : null });
+      if (res && res.ok === false) { // someone saved in between: merge and try once more
+        const m = mergeVal(getBase() || res.data, now, res.data); adoptSynced(m); changed = true;
+        res = await rpc('hg_put', { n: 'state', d: syncedPart(), base: res.rev });
+      }
+      if (res && res.ok) { S.cloud = { ...(S.cloud || {}), rev: res.rev }; setBase(syncedPart()); }
+    } else setBase(now);
+    cloudPushedHash = h;
+    // 5) tell the shortcut what to do next time
+    const tpNew = toPhonePayload();
+    const want = { ...tpNew, sent: [], removed: [], at: new Date().toISOString() };
+    const tpCur = { reminders: tp.reminders || [], remove: tp.remove || [], verses: tp.verses || {} };
+    if (!same({ reminders: tpNew.reminders, remove: tpNew.remove, verses: tpNew.verses }, tpCur) || (tp.sent || []).length || (tp.removed || []).length) {
+      await rpc('hg_put', { n: 'to_phone', d: want });
+    }
+    cloudStatus = `Synced ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+    S.cloud = { ...(S.cloud || {}), at: new Date().toISOString(), err: null };
+    saveNow();
+    if (changed && quiet()) render();
+    if (tab === 'settings' && !document.querySelector('.sheet')) render();
+  } catch (e) {
+    cloudStatus = /fetch|load failed/i.test(e.message) ? 'Offline — will retry' : e.message;
+    S.cloud = { ...(S.cloud || {}), err: cloudStatus };
+    if (tab === 'settings') render();
+  }
+  cloudBusy = false;
+}
+function cloudSoon(ms = 1500) { if (!cloudOn()) return; clearTimeout(cloudTimer); cloudTimer = setTimeout(() => { if (JSON.stringify(syncedPart()) !== cloudPushedHash) cloudSync('edit'); }, ms); }
+function newVaultKey() { const a = new Uint8Array(24); crypto.getRandomValues(a); return 'hg_' + [...a].map((b) => b.toString(36).padStart(2, '0')).join('').slice(0, 40); }
+function connCode() { return 'HG1.' + btoa(JSON.stringify({ u: conn.url, k: conn.key, v: conn.vault })); }
+function readConnCode(t) { const m = String(t || '').trim().match(/HG1\.([A-Za-z0-9+/=]+)/); if (!m) return null; try { const o = JSON.parse(atob(m[1])); return o.u && o.k && o.v ? { url: o.u, key: o.k, vault: o.v } : null; } catch (e) { return null; } }
+function saveConn(c) { conn = c; try { c ? localStorage.setItem(CONN_KEY, JSON.stringify(c)) : localStorage.removeItem(CONN_KEY); } catch (e) {} }
+function sheetCloud() {
+  const c = conn || {};
+  openSheet(`<h2>Sync across devices</h2>
+    ${cloudOn() ? `<div class="card" style="margin-bottom:12px"><b>Connected</b><div class="hint">${esc(cloudStatus)}</div></div>
+      <h3>Add your other device</h3><div class="hint">On your Mac (or phone), open Homegirl → Settings → Sync across devices → <b>Paste connection code</b>.</div>
+      <button class="btn ghost" data-a="copy-text" data-text="${esc(connCode())}">Copy connection code</button>
+      <h3>For the Homegirl Sync shortcut</h3>
+      <button class="btn ghost" data-a="copy-text" data-text="${esc(c.url)}">Copy project URL</button>
+      <button class="btn ghost" data-a="copy-text" data-text="${esc(c.key)}">Copy publishable key</button>
+      <button class="btn ghost" data-a="copy-text" data-text="${esc(c.vault)}">Copy vault key</button>
+      <button class="btn danger" data-a="cloud-off">Disconnect this device</button>`
+    : `<form data-f="cloud">
+      <div class="hint" style="margin-bottom:12px">First time? Follow “Shared sync” in SETUP.md to make your free Supabase project. Already set up on another device? Paste its connection code instead.</div>
+      <div class="field"><label>Connection code (from your other device)</label><input name="code" placeholder="HG1.…" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+      <h3>Or set up for the first time</h3>
+      <div class="field"><label>Project URL</label><input name="url" value="${esc(c.url || '')}" placeholder="https://xxxx.supabase.co" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+      <div class="field"><label>Publishable key</label><input name="key" value="${esc(c.key || '')}" placeholder="sb_publishable_…" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+      <div class="hint">A private vault key is created for you. It’s what keeps your data yours.</div>
+      <button class="btn" type="submit">Connect</button></form>`}`);
+}
+async function connectCloud(c) {
+  saveConn(c); cloudStatus = 'Connecting…'; closeSheet(); render();
+  try { await rpc('hg_get_all', {}); }
+  catch (e) { const msg = /hg_get_all|function/i.test(e.message) ? 'Run supabase-setup.sql in your project first' : e.message; saveConn(null); cloudStatus = 'Not set up'; toast(msg); render(); return; }
+  toast('Connected — syncing'); await cloudSync('connect'); render();
+}
+
 // ---------- reorder ----------
 let sortable;
 function initSortable() {
@@ -1580,6 +1738,8 @@ document.addEventListener('click', (e) => {
       break;
     }
     case 'nearby': sheetNearby(); break;
+    case 'cloud': sheetCloud(); break;
+    case 'cloud-off': if (confirm('Disconnect this device from shared sync? Your data stays on this device and in the cloud.')) { saveConn(null); cloudStatus = 'Not set up'; closeSheet(); render(); } break;
     case 'wo-log': sheetWorkout(null, num(el.dataset.min)); break;
     case 'wo-edit': sheetWorkout((S.workouts || []).find((x) => x.id === id)); break;
     case 'wo-del': S.workouts = (S.workouts || []).filter((x) => x.id !== id); save(); closeSheet(); render(); toast('Workout deleted'); break;
@@ -1650,6 +1810,14 @@ document.addEventListener('submit', (e) => {
     const p = { id: uid(), name: (fd.get('name') || '').trim(), number, added: new Date().toISOString() };
     S.packages.unshift(p); save(); closeSheet(); render();
     if (S.settings.ship24Key) trackPackage(p).then(() => { save(); render(); });
+  } else if (kind === 'cloud') {
+    const fromCode = readConnCode(fd.get('code'));
+    if (fromCode) { connectCloud(fromCode); return; }
+    let url = String(fd.get('url') || '').trim(); const key = String(fd.get('key') || '').trim();
+    if (!url || !key) { toast('Paste a connection code, or the project URL and key'); return; }
+    if (!/^https?:\/\//.test(url)) url = 'https://' + url;
+    url = url.replace(/\/rest\/v1.*$/, '').replace(/\/+$/, '');
+    connectCloud({ url, key, vault: newVaultKey() });
   } else if (kind === 'wo') {
     let type = fd.get('type'); if (type === '__other') type = (fd.get('other') || '').trim() || 'Workout';
     const min = num(fd.get('min')); if (!min) { toast('Add how many minutes'); return; }
@@ -1695,12 +1863,14 @@ function onResume() {
   if (todayKey() !== lastDay) { if (sel === lastDay) sel = todayKey(); lastDay = todayKey(); }
   if (checkHashSync()) return;
   render(); refreshAll();
+  cloudSync('resume');
   maybeAutoSync();
 }
 function refreshAll() { refreshWeather(); refreshStocks(); refreshMTA(); refreshPackages(); refreshStrava(); }
 const quiet = () => document.visibilityState === 'visible' && !document.querySelector('.sheet') && !editing && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '');
 function maybeAutoSync() {
   const s = S.settings;
+  if (cloudOn()) return; // the shortcut runs on its own schedule; the app just reads the cloud
   if (!s.autoSync || S.sync.pending || !S.sync.at) return; // only after the shortcut has worked once
   const age = S.sync.at ? (Date.now() - new Date(S.sync.at)) / 60000 : Infinity;
   if (age >= (s.autoSyncMins || 30)) runSync(true);
@@ -1708,6 +1878,7 @@ function maybeAutoSync() {
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') onResume(); });
 window.addEventListener('hashchange', checkHashSync);
 setInterval(() => { if (tab === 'today' && quiet()) render(); }, 60000);
+setInterval(() => { if (document.visibilityState === 'visible') cloudSync('timer'); }, 60000);
 setInterval(() => { if (tab === 'today' && document.visibilityState === 'visible' && S.widgets.some((w) => w.type === 'mta' && !w.hidden)) refreshMTA(); }, 30000);
 
 // ---------- boot ----------
@@ -1715,6 +1886,7 @@ load();
 if (!checkHashSync()) render();
 checkStravaReturn();
 refreshAll();
+cloudSync('boot');
 setTimeout(maybeAutoSync, 600);
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((r) => r.update()).catch(() => {});
@@ -1723,5 +1895,5 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
 }
 
 // expose for debugging
-window.__lifeboard = { get state() { return S; }, applySync, decodePayload, buildSyncInput };
+window.__lifeboard = { get state() { return S; }, applySync, decodePayload, buildSyncInput, cloudSync, mergeVal, get conn() { return conn; } };
 })();
