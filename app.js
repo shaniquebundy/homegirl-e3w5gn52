@@ -47,7 +47,7 @@ const ICON = {
 
 // ---------- state ----------
 const KEY = 'lifeboard.v1';
-const APP_VERSION = '12 · Dec 16';
+const APP_VERSION = '13 · Dec 16';
 const W = (type, title, icon, config = {}, cat) => ({ id: uid(), type, title, icon, hidden: false, cat: cat || catFor(type), config });
 const CATS = [['productivity', 'Productivity'], ['health', 'Health'], ['finances', 'Finances']];
 function catFor(type) {
@@ -1966,7 +1966,8 @@ function sheetCloud() {
       <h3>Or set up for the first time</h3>
       <div class="field"><label>Project URL</label><input name="url" value="${esc(c.url || '')}" placeholder="https://xxxx.supabase.co" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
       <div class="field"><label>Publishable key</label><input name="key" value="${esc(c.key || '')}" placeholder="sb_publishable_…" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
-      <div class="hint">A private vault key is created for you. It’s what keeps your data yours.</div>
+      <div class="field"><label>Vault key (if you already have one)</label><input name="vault" placeholder="hg_…" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+      <div class="hint">Reconnecting? Paste the vault key from your Homegirl Sync shortcut (the “k” value) so you get your existing data back. Leave it empty only for a brand-new setup.</div>
       <button class="btn" type="submit">Connect</button></form>`}`);
 }
 async function connectCloud(c) {
@@ -2247,7 +2248,9 @@ document.addEventListener('submit', (e) => {
     if (!url || !key) { toast('Paste a connection code, or the project URL and key'); return; }
     if (!/^https?:\/\//.test(url)) url = 'https://' + url;
     url = url.replace(/\/rest\/v1.*$/, '').replace(/\/+$/, '');
-    connectCloud({ url, key, vault: newVaultKey() });
+    const vault = String(fd.get('vault') || '').trim();
+    if (vault && vault.length < 24) { toast('That vault key looks too short — copy the whole “k” value'); return; }
+    connectCloud({ url, key, vault: vault || newVaultKey() });
   } else if (kind === 'wo') {
     let type = fd.get('type'); if (type === '__other') type = (fd.get('other') || '').trim() || 'Workout';
     const min = num(fd.get('min')); if (!min) { toast('Add how many minutes'); return; }
