@@ -47,7 +47,7 @@ const ICON = {
 
 // ---------- state ----------
 const KEY = 'lifeboard.v1';
-const APP_VERSION = '14 · Dec 16';
+const APP_VERSION = '15 · Dec 17';
 const W = (type, title, icon, config = {}, cat) => ({ id: uid(), type, title, icon, hidden: false, cat: cat || catFor(type), config });
 const CATS = [['productivity', 'Productivity'], ['health', 'Health'], ['finances', 'Finances']];
 function catFor(type) {
@@ -1322,13 +1322,24 @@ function sheetRoutine(w, rid) {
     ${!isNew ? `<button class="btn danger" type="button" data-a="rt-del" data-wid="${w.id}" data-item="${r.id}">Delete routine</button>` : ''}
   </form>`, (sh) => { if (isNew) setTimeout(() => sh.querySelector('[name=name]').focus(), 300); });
 }
+// Reminder times for the shortcut, written the way Shortcuts writes dates ("Dec 17, 2026 at 9:00 AM")
+function shortcutWhen(day, hhmm) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(day || ''))) return null;
+  const m = /^(\d{1,2}):(\d{2})/.exec(String(hhmm || ''));
+  let h = m ? Number(m[1]) : 9, mi = m ? Number(m[2]) : 0;
+  if (!(h >= 0 && h < 24 && mi >= 0 && mi < 60)) { h = 9; mi = 0; }
+  const d = parseKey(day); if (isNaN(d)) return null;
+  const mon = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getMonth()];
+  return `${mon} ${d.getDate()}, ${d.getFullYear()} at ${h % 12 || 12}:${String(mi).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+}
 function routineReminders() {
   const out = [], current = new Set(); const t = todayKey(); const horizon = addDays(t, 7);
   for (const w of S.widgets.filter((x) => x.type === 'routines')) for (const r of w.config.items || []) {
     const due = rtNext(r); if (!due) continue; const id = `r:${r.id}:${due}`; current.add(id);
     if (r.alert === false || due > horizon || r.last === due) continue;
     if ((S.routineSent || []).includes(id)) continue;
-    out.push({ id, title: r.name, due: `${due < t ? t : due}T${r.time || '09:00'}:00`, alert: 1 });
+    const when = shortcutWhen(due < t ? t : due, r.time); if (!when) continue;
+    out.push({ id, title: r.name, due: when, alert: 1 });
   }
   const remove = (S.routineSent || []).filter((id) => !current.has(id) && !(S.routineCleared || []).includes(id));
   return { reminders: out, remove };
@@ -1400,8 +1411,8 @@ function decodePayload(raw) {
   return JSON.parse(new TextDecoder().decode(bytes));
 }
 function buildSyncInput() {
-  const reminders = S.todos.filter((t) => !t.done && t.due && !t.sent).map((t) => ({
-    id: t.id, title: clientOf(t) ? `${clientOf(t).name}: ${t.text}` : t.text, due: `${t.due}T${t.time || '09:00'}:00`, alert: t.time ? 1 : 0,
+  const reminders = S.todos.filter((t) => !t.done && t.due && !t.sent && shortcutWhen(t.due, t.time)).map((t) => ({
+    id: t.id, title: clientOf(t) ? `${clientOf(t).name}: ${t.text}` : t.text, due: shortcutWhen(t.due, t.time), alert: t.time ? 1 : 0,
   }));
   const remove = S.todos.filter((t) => t.done && t.sent && !t.cleared).map((t) => t.id);
   S.routineSent ??= []; S.routineCleared ??= [];
