@@ -47,7 +47,7 @@ const ICON = {
 
 // ---------- state ----------
 const KEY = 'lifeboard.v1';
-const APP_VERSION = '13 · Dec 16';
+const APP_VERSION = '14 · Dec 16';
 const W = (type, title, icon, config = {}, cat) => ({ id: uid(), type, title, icon, hidden: false, cat: cat || catFor(type), config });
 const CATS = [['productivity', 'Productivity'], ['health', 'Health'], ['finances', 'Finances']];
 function catFor(type) {
@@ -58,7 +58,7 @@ const WX_DEFAULT = { follow: true, places: [{ id: 'home', name: 'Bed-Stuy', lat:
 const MTA_DEFAULT = { stop: 'J30', feed: 'nyct/gtfs-jz', station: 'Gates Av', dirN: 'Jamaica', dirS: 'Manhattan', count: 3 };
 function defaultState() {
   return {
-    v: 6,
+    v: 7,
     widgets: [
       W('weather', 'Weather', '🌤️', { ...WX_DEFAULT }),
       W('verse', 'Verse of the day', '📖'),
@@ -133,6 +133,14 @@ function migrate(d) {
     // v6: tile layout; water moves to habits, so hide the Water tracker (history kept)
     S.widgets.forEach((w) => { if (w.type === 'number' && w.config.source === 'manual' && /water/i.test(w.title)) w.hidden = true; });
     S.v = 6;
+  }
+  if (S.v < 7) {
+    // v7: routines ask for "last done". Older ones were entered with that date as the start, so use it.
+    const t = todayKey();
+    S.widgets.filter((w) => w.type === 'routines').forEach((w) => (w.config.items || []).forEach((r) => {
+      if (!r.last && r.mode !== 'fixed' && r.start && r.start < t) { r.last = r.start; r.history = [...(r.history || []), r.start]; }
+    }));
+    S.v = 7;
   }
 }
 function migrate2(d) {
@@ -271,7 +279,11 @@ function sheetClient(c) {
       <button class="btn" type="submit">${isNew ? 'Add client' : 'Save'}</button>
       ${!isNew ? `<button class="btn ghost" type="button" data-a="client-move" data-client="${c.id}" data-d="-1">Move card up</button><button class="btn ghost" type="button" data-a="client-move" data-client="${c.id}" data-d="1">Move card down</button>
       <button class="btn danger" type="button" data-a="client-del" data-client="${c.id}">Delete client${n ? ` (its ${n} to-do${n > 1 ? 's' : ''} move to “No client”)` : ''}</button>` : ''}
-    </form>`, (sh) => { if (isNew) setTimeout(() => sh.querySelector('[name=name]').focus(), 300); });
+    </form>`, (sh) => {
+    const sw = () => { const none = sh.querySelector('[data-rt-unit]').value === 'none'; sh.querySelectorAll('.rt-cad').forEach((e) => (e.hidden = none)); sh.querySelectorAll('.rt-none').forEach((e) => (e.hidden = !none)); };
+    sh.querySelector('[data-rt-unit]').addEventListener('change', sw);
+    if (isNew) setTimeout(() => sh.querySelector('[name=name]').focus(), 300);
+  });
 }
 function dueLabel(t, k) {
   if (!t.due) return '';
@@ -417,12 +429,10 @@ const TILE = {
       ${goal ? `<div class="t-bar"><i style="width:${pct}%"></i></div><div class="t-sub">${v >= goal ? 'Goal reached 🎉' : `${fmtNum(Math.max(goal - (v || 0), 0))} to go`}</div>` : `<div class="t-sub">${esc(w.config.unit || '')}</div>`}`;
   },
   exercise() {
-    const t = todayKey(); const mins = S.health[t]?.exercise;
-    const mon = addDays(t, -((parseKey(t).getDay() + 6) % 7));
-    const acts = workoutList(); const wk = acts.filter((a) => { const k = a.date.slice(0, 10); return k >= mon && k <= addDays(mon, 6); });
-    const today = acts.find((a) => a.date.slice(0, 10) === t);
-    return `<div class="t-lbl">Exercise</div><div class="t-big">${mins != null ? Math.round(mins) : 0}<small>min</small></div>
-      <div class="t-sub">${today ? `${actEmoji(today.type)} ${esc(today.name)}` : `${wk.length} workout${wk.length === 1 ? '' : 's'} this week`}</div>`;
+    const st = weekStats(todayKey());
+    return `<div class="t-lbl">Exercise · this week</div><div class="t-big ex-big">${fmtNum(st.mins)}<small>min</small></div>
+      ${weekDots(st)}
+      <div class="t-sub">${st.wk.length} workout${st.wk.length === 1 ? '' : 's'}${st.miles ? ` · ${fmtNum(st.miles, 1)} mi run` : ''}</div>`;
   },
   mta(w) {
     const c = w.config; const m = S.mta[w.id]; const now = Date.now() / 1000;
@@ -451,14 +461,14 @@ const TILE = {
     if (!S.settings.finnhubKey || !syms.length) return '<div class="t-lbl">Stocks</div><div class="t-sub">Tap to set up</div>';
     return `<div class="t-lbl">Stocks</div><div class="t-stocks">${syms.map((s) => {
       const q = S.quotes[s]; const cls = !q || q.c == null ? '' : q.d > 0 ? 'up' : q.d < 0 ? 'down' : 'flat';
-      return `<div><span class="sym">${esc(s)}</span><b>${q?.c != null ? q.c.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '…'}</b><span class="chg ${cls}">${q?.c != null ? `${q.dp > 0 ? '+' : ''}${(q.dp ?? 0).toFixed(2)}%` : ''}</span></div>`;
+      return `<div><span class="sym">${esc(s)}</span><b>${q?.c != null ? q.c.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '…'}</b><span class="chg ${cls}">${q?.c != null ? fmtChg(q.d) : ''}</span></div>`;
     }).join('')}</div>`;
   },
   small(w) {
     const t = todayKey(); let big = '', sub = '';
     if (w.type === 'checklist') { const c = w.config; const left = (c.items || []).filter((it) => !(c.daily ? entry(w.id, t)?.[it.id] : it.done)).length; big = left; sub = left === 1 ? 'item' : 'items'; }
     else if (w.type === 'checkin') { const it = w.config.items; big = it.length ? `${it.filter((x) => isDone(w, x.id, t)).length}/${it.length}` : '0'; sub = 'today'; }
-    else if (w.type === 'routines') { const n = (w.config.items || []).filter((r) => rtDiff(r) <= 0 && r.last !== t).length; big = n || '✓'; sub = n ? 'due' : 'all set'; }
+    else if (w.type === 'routines') { const n = (w.config.items || []).filter((r) => rtDiff(r) <= 0 && r.last !== t && (r.last || r.mode === 'fixed' || rtNone(r))).length; big = n || '✓'; sub = n ? 'due' : 'all set'; }
     else if (w.type === 'packages') { const n = S.packages.filter((p) => !p.archived && p.milestone !== 'delivered').length; big = n; sub = 'on the way'; }
     else if (w.type === 'number') { const { v } = numberValue(w, t); big = v != null ? fmtNum(v, w.config.step % 1 ? 1 : 0) : '0'; sub = w.config.unit || ''; }
     else if (w.type === 'note') { const e = entry(w.id, t) || {}; big = e.rating ? `${e.rating}★` : e.text ? '✎' : '–'; sub = 'today'; }
@@ -595,12 +605,22 @@ const RENDER = {
     if (!items.length) return `<div class="empty" style="margin-bottom:8px">Things you do on a rhythm. Tap one to start, or add your own.</div>
       <div class="chips">${RT_SUGGEST.map(([n, e, u]) => `<button class="chip" style="padding-right:12px" data-a="rt-quick" data-wid="${w.id}" data-name="${esc(n)}" data-every="${e}" data-unit="${u}">${esc(n)} · ${rtRhythm({ every: e, unit: u })}</button>`).join('')}</div>${addBtn}`;
     const t = todayKey();
-    items.sort((a, b) => (a.last === t) - (b.last === t) || rtDiff(a) - rtDiff(b));
+    items.sort((a, b) => (a.last === t) - (b.last === t) || rtNone(a) - rtNone(b) || (rtDiff(a) === rtDiff(b) ? 0 : rtDiff(a) < rtDiff(b) ? -1 : 1));
     return `<div class="rows">${items.map((r) => {
       const d = rtDiff(r), doneToday = r.last === t;
       const due = rtNext(r);
       let tag = '', sub = '';
+      if (rtNone(r)) {
+        if (doneToday) tag = '<span class="tag green">Done today</span>';
+        else if (r.remindOn && d <= 0) tag = `<span class="tag amber">${d < 0 ? 'Reminder passed' : 'Reminder today'}</span>`;
+        sub = r.last ? `Last ${fmtDay(parseKey(r.last).toISOString())} · ${agoText(r.last)}` : 'Not done yet';
+        if (r.remindOn && d > 0) sub += ` · 🔔 ${parseKey(r.remindOn).toLocaleDateString([], { month: 'short', day: 'numeric' })}`;
+        return `<div class="row">
+        <button class="check ${doneToday ? 'on' : ''}" data-a="rt-done" data-wid="${w.id}" data-item="${r.id}" aria-label="${doneToday ? 'Undo' : 'Done'}">${ICON.check}</button>
+        <button class="txt" style="text-align:left" data-a="rt-edit" data-wid="${w.id}" data-item="${r.id}"><div class="t">${esc(r.name)}</div><div class="s">${sub}</div></button>${tag || `<button class="tag" data-a="rt-edit" data-wid="${w.id}" data-item="${r.id}" data-focus="remind">${r.remindOn ? '🔔' : '🔔 Set'}</button>`}</div>`;
+      }
       if (doneToday) { tag = '<span class="tag green">Done today</span>'; sub = `Next ${fmtDay(parseKey(rtNext(r)).toISOString())}`; }
+      else if (!r.last && r.mode !== 'fixed') { tag = ''; sub = 'Tap ✓ the next time you do it'; }
       else if (d < 0) { tag = `<span class="tag red">${-d} day${d === -1 ? '' : 's'} overdue</span>`; }
       else if (d === 0) { tag = '<span class="tag amber">Due today</span>'; }
       else { sub = d === 1 ? 'Tomorrow' : d < 7 ? `In ${d} days · ${parseKey(due).toLocaleDateString([], { weekday: 'short' })}` : `In ${d} days`; }
@@ -624,14 +644,23 @@ const RENDER = {
     const n = items.filter(done).length;
     let html = items.length ? `<div class="bar" style="margin:0 0 8px"><i style="width:${(n / items.length) * 100}%"></i></div>` : '';
     const loose = items.filter((it) => !it.store || !stores.some((st) => st.id === it.store));
+    const tops = stores.filter((st) => !st.parent || !stores.some((p) => p.id === st.parent));
+    const kids = (pid) => stores.filter((st) => st.parent === pid);
     if (!stores.length) html += `<div class="rows">${sorted(loose).map(row).join('')}</div>${addRow('', 'Add an item')}`;
     else {
       if (loose.length) html += `<div class="rows">${sorted(loose).map(row).join('')}</div>`;
-      for (const st of stores) {
-        const its = items.filter((it) => it.store === st.id); const left = its.filter((x) => !done(x)).length;
+      for (const st of tops) {
+        const subs = kids(st.id); const ids = [st.id, ...subs.map((x) => x.id)];
+        const its = items.filter((it) => ids.includes(it.store)); const left = its.filter((x) => !done(x)).length;
+        const own = items.filter((it) => it.store === st.id);
         const shut = c.shut?.[st.id];
+        const subHtml = subs.map((sb) => {
+          const sits = items.filter((it) => it.store === sb.id); const sl = sits.filter((x) => !done(x)).length; const ss = c.shut?.[sb.id];
+          return `<div class="cl-sub"><div class="cl-sec sub"><button class="cl-sec-h" data-a="cl-shut" data-wid="${w.id}" data-store="${sb.id}"><span class="chev ${ss ? 'shut' : ''}">${ICON.chev}</span><b>${esc(sb.name)}</b><small>${sits.length ? (sl ? `${sl} left` : 'All got ✓') : 'Empty'}</small></button><button class="more" style="color:var(--text-3)" data-a="cl-store" data-wid="${w.id}" data-store="${sb.id}" aria-label="Edit ${esc(sb.name)}">${ICON.dots}</button></div>
+            ${ss ? '' : `<div class="rows">${sorted(sits).map(row).join('')}</div>${addRow(sb.id, `Add to ${sb.name}`)}`}</div>`;
+        }).join('');
         html += `<div class="cl-sec"><button class="cl-sec-h" data-a="cl-shut" data-wid="${w.id}" data-store="${st.id}"><span class="chev ${shut ? 'shut' : ''}">${ICON.chev}</span><b>${esc(st.name)}</b><small>${its.length ? (left ? `${left} left` : 'All got ✓') : 'Empty'}</small></button><button class="more" style="color:var(--text-3)" data-a="cl-store" data-wid="${w.id}" data-store="${st.id}" aria-label="Edit ${esc(word)}">${ICON.dots}</button></div>
-          ${shut ? '' : `<div class="rows">${sorted(its).map(row).join('')}</div>${addRow(st.id, `Add to ${st.name}`)}`}`;
+          ${shut ? '' : `<div class="rows">${sorted(own).map(row).join('')}</div>${addRow(st.id, `Add to ${st.name}`)}${subHtml}<button class="link cl-addsub" data-a="cl-store" data-wid="${w.id}" data-parent="${st.id}">+ Add a section to ${esc(st.name)}</button>`}`;
       }
     }
     html += `<div class="hint" style="margin-top:10px">${!c.daily && n ? `${n} checked · <button class="link" data-a="cl-clear" data-wid="${w.id}">Remove checked</button> · <button class="link" data-a="cl-reset" data-wid="${w.id}">Uncheck all</button> · ` : ''}<button class="link" data-a="cl-store" data-wid="${w.id}">+ Add ${esc(word)}</button></div>`;
@@ -712,7 +741,8 @@ const RENDER = {
     const mi = wk.reduce((x, a) => x + (a.dist || 0), 0) / 1609.34; const secs = wk.reduce((x, a) => x + (a.time || 0), 0);
     const recent = acts.filter((a) => a.date.slice(0, 10) <= sel).slice(0, 4);
     const loggedToday = acts.some((a) => a.date.slice(0, 10) === sel);
-    return `<div class="ex-tot"><div><b>${wk.length}</b><small>workouts this week</small></div><div><b>${fmtNum(mi, 1)}</b><small>miles</small></div><div><b>${fmtDur(secs)}</b><small>active time</small></div></div>
+    const ws = weekStats(sel);
+    return `${weekDots(ws, true)}<div class="ex-tot"><div><b>${fmtNum(ws.mins)}</b><small>min this week</small></div><div><b>${wk.length}</b><small>workouts</small></div><div><b>${fmtNum(ws.miles, 1)}</b><small>miles run</small></div></div>
       ${mins != null ? `<div class="wx-stats" style="margin:0 0 6px"><span>⏱️ ${Math.round(mins)} exercise min ${sel === todayKey() ? 'today' : 'that day'} · Apple Health</span></div>` : ''}
       ${mins > 0 && !loggedToday ? `<button class="nudge" data-a="wo-log" data-min="${Math.round(mins)}">You have ${Math.round(mins)} exercise minutes ${sel === todayKey() ? 'today' : 'that day'}. <b>Log what you did</b></button>` : ''}
       ${recent.map((a) => `<div class="act-row" ${a.manual ? `data-a="wo-edit" data-id="${a.id}" role="button"` : ''}><span class="ae">${actEmoji(a.type)}</span><div class="txt"><div class="t">${esc(a.name)}</div><div class="s">${[a.dist ? fmtNum(a.dist / 1609.34, 1) + ' mi' : '', a.time ? fmtDur(a.time) : '', /^Run|^Running/.test(a.type) && a.dist ? pace(a) : ''].filter(Boolean).join(' · ')}</div></div><span class="meta" style="font-size:12px;color:var(--text-3)">${fmtDay(a.date)}</span></div>`).join('') || '<div class="empty">No workouts yet.</div>'}
@@ -728,12 +758,13 @@ const RENDER = {
       const q = S.quotes[s];
       if (!q || q.c == null) return `<div class="tick"><span class="sym">${esc(s)}</span><span class="spark"></span><span class="px" style="color:var(--text-3)">${q?.err ? esc(q.err) : '…'}</span></div>`;
       const cls = q.d > 0 ? 'up' : q.d < 0 ? 'down' : 'flat';
-      return `<div class="tick"><span class="sym">${esc(s)}</span><span class="spark">${spark(q)}</span><span class="px">${q.c.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span><span class="chg ${cls}">${q.dp > 0 ? '+' : ''}${(q.dp ?? 0).toFixed(2)}%</span></div>`;
+      return `<div class="tick"><span class="sym">${esc(s)}</span><span class="spark">${spark(q)}</span><span class="px">${q.c.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span><span class="chg ${cls}">${fmtChg(q.d)}</span></div>`;
     }).join('')}</div>
     <div class="hint" style="margin-top:6px;font-size:12px;color:var(--text-3)">${syms.some((s) => S.quotes[s]?.at) ? 'Updated ' + relTime(Math.min(...syms.map((s) => S.quotes[s]?.at ? new Date(S.quotes[s].at).getTime() : Date.now()))) : ''}</div>`;
   },
 };
 
+function fmtChg(d) { const v = Number(d) || 0; return `${v > 0 ? '+' : v < 0 ? '−' : ''}$${Math.abs(v).toFixed(2)}`; }
 function spark(q) {
   const pts = Object.entries(q.hist || {}).sort().slice(-20).map(([, v]) => v);
   if (q.pc != null && pts.length < 2) { pts.unshift(q.pc); }
@@ -768,6 +799,24 @@ function fmtDay(iso) {
 function fmtWhen(iso) { const d = new Date(iso); return isNaN(d) ? '' : `${fmtDay(iso)}${/T\d/.test(iso) ? ' ' + fmtTime(d) : ''}`; }
 function fmtDur(s) { if (!s) return '0m'; const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60); return h ? `${h}h ${m}m` : `${m}m`; }
 function pace(a) { const p = a.time / (a.dist / 1609.34); return `${Math.floor(p / 60)}:${pad(Math.round(p % 60))}/mi`; }
+const isRun = (a) => /run|jog/i.test(`${a.type} ${a.name}`);
+const isLift = (a) => /strength|lift|weight|functional|traditional|core/i.test(`${a.type} ${a.name}`);
+function weekStats(day) {
+  const mon = addDays(day, -((parseKey(day).getDay() + 6) % 7));
+  const wk = workoutList().filter((a) => { const k = a.date.slice(0, 10); return k >= mon && k <= addDays(mon, 6); });
+  const days = [0, 1, 2, 3, 4, 5, 6].map((i) => { const k = addDays(mon, i); const as = wk.filter((a) => a.date.slice(0, 10) === k); return { k, run: as.some(isRun), lift: as.some(isLift), other: as.some((a) => !isRun(a) && !isLift(a)) }; });
+  const mins = Math.round(wk.reduce((x, a) => x + (a.time || 0), 0) / 60);
+  const miles = wk.filter(isRun).reduce((x, a) => x + (a.dist || 0), 0) / 1609.34;
+  return { wk, days, mins, miles };
+}
+function weekDots(st, big) {
+  const t = todayKey();
+  return `<div class="wkdots ${big ? 'big' : ''}">${st.days.map((d, i) => {
+    const cls = d.run && d.lift ? 'both' : d.run ? 'run' : d.lift ? 'lift' : d.other ? 'other' : '';
+    const label = `${parseKey(d.k).toLocaleDateString([], { weekday: 'long' })}: ${d.run && d.lift ? 'ran and lifted' : d.run ? 'ran' : d.lift ? 'lifted' : d.other ? 'worked out' : 'rest'}`;
+    return `<div class="wkd${d.k === t ? ' today' : ''}" aria-label="${label}"><i class="${cls}"></i><span>${'MTWTFSS'[i]}</span></div>`;
+  }).join('')}</div>${big ? '<div class="wk-key"><span><i class="run"></i>Run</span><span><i class="lift"></i>Lift</span><span><i class="other"></i>Other</span></div>' : ''}`;
+}
 function workoutList() {
   const list = S.strava.access ? [...(S.strava.acts || []), ...(S.workouts || []).filter((w) => w.manual)] : (S.workouts || []);
   return list.slice().sort((a, b) => String(b.date).localeCompare(String(a.date)));
@@ -1196,11 +1245,13 @@ function sheetPlaceSearch(w) {
 }
 
 function secWord(w) { return /shop|grocer|store/i.test(w.title || '') || w.icon === '🛒' ? 'store' : 'section'; }
-function sheetStore(w, sid) {
-  const st = (w.config.stores || []).find((x) => x.id === sid); const word = secWord(w);
+function sheetStore(w, sid, parentId) {
+  const stores = w.config.stores || [];
+  const st = stores.find((x) => x.id === sid); const parent = stores.find((x) => x.id === (st ? st.parent : parentId));
+  const word = parent ? 'section' : secWord(w);
   const n = st ? (w.config.items || []).filter((it) => it.store === st.id).length : 0;
-  openSheet(`<h2>${st ? `Edit ${word}` : `Add a ${word}`}</h2><form data-f="cl-store" data-wid="${w.id}" data-store="${st?.id || ''}">
-    <div class="field"><label>${word === 'store' ? 'Store name' : 'Section name'}</label><input name="name" value="${esc(st?.name || '')}" placeholder="${word === 'store' ? 'e.g. Trader Joe’s, Target' : 'e.g. Bathroom, Kitchen'}" required autocomplete="off"></div>
+  openSheet(`<h2>${st ? `Edit ${word}` : `Add a ${word}`}${parent ? ` <small style="color:var(--text-3);font-weight:500">in ${esc(parent.name)}</small>` : ''}</h2><form data-f="cl-store" data-wid="${w.id}" data-store="${st?.id || ''}" data-parent="${parent?.id || ''}">
+    <div class="field"><label>${word === 'store' ? 'Store name' : 'Section name'}</label><input name="name" value="${esc(st?.name || '')}" placeholder="${word === 'store' ? 'e.g. Trader Joe’s, Target' : parent ? 'e.g. Dairy, Produce, Frozen' : 'e.g. Bathroom, Kitchen'}" required autocomplete="off"></div>
     <button class="btn" type="submit">${st ? 'Save' : 'Add'}</button>
     ${st ? `<button class="btn ghost" type="button" data-a="cl-store-move" data-wid="${w.id}" data-store="${st.id}" data-d="-1">Move up</button><button class="btn ghost" type="button" data-a="cl-store-move" data-wid="${w.id}" data-store="${st.id}" data-d="1">Move down</button>
       <button class="btn danger" type="button" data-a="cl-store-del" data-wid="${w.id}" data-store="${st.id}">Delete ${word}${n ? ` (keeps its ${n} item${n > 1 ? 's' : ''})` : ''}</button>` : ''}</form>`,
@@ -1211,7 +1262,7 @@ function sheetClItem(w, iid) {
   const stores = w.config.stores || []; const word = secWord(w);
   openSheet(`<h2>Edit item</h2><form data-f="cl-item" data-wid="${w.id}" data-item="${it.id}">
     <div class="field"><label>Item</label><input name="text" value="${esc(it.text)}" required autocomplete="off"></div>
-    ${stores.length ? `<div class="field"><label>${word === 'store' ? 'Store' : 'Section'}</label><select name="store"><option value="">None</option>${stores.map((st) => `<option value="${st.id}" ${it.store === st.id ? 'selected' : ''}>${esc(st.name)}</option>`).join('')}</select></div>` : ''}
+    ${stores.length ? `<div class="field"><label>${word === 'store' ? 'Store' : 'Section'}</label><select name="store"><option value="">None</option>${stores.filter((st) => !st.parent).flatMap((st) => [st, ...stores.filter((x) => x.parent === st.id)]).map((st) => `<option value="${st.id}" ${it.store === st.id ? 'selected' : ''}>${st.parent ? '&nbsp;&nbsp;↳ ' : ''}${esc(st.name)}</option>`).join('')}</select></div>` : ''}
     <button class="btn" type="submit">Save</button>
     <button class="btn danger" type="button" data-a="cl-del" data-wid="${w.id}" data-item="${it.id}">Delete</button></form>`);
 }
@@ -1231,8 +1282,10 @@ function rtAdd(k, r, n) {
   if (r.unit === 'month') { const d = parseKey(k); const day = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() + n * r.every); const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate(); d.setDate(Math.min(day, last)); return dkey(d); }
   return addDays(k, n * r.every * (r.unit === 'week' ? 7 : 1));
 }
+const rtNone = (r) => r.unit === 'none';
 function rtNext(r) {
   const t = todayKey();
+  if (rtNone(r)) return r.remindOn || null;
   if (r.mode === 'flex') return r.last ? rtAdd(r.last, r, 1) : (r.start || t);
   // fixed: the first scheduled date after the last time it was done (or the start)
   const base = r.last || addDays(r.start || t, -1);
@@ -1240,26 +1293,31 @@ function rtNext(r) {
   while (k <= base && i < 2000) { i++; k = rtAdd(r.start, r, i); }
   return k;
 }
-function rtDiff(r) { return Math.round((parseKey(rtNext(r)) - parseKey(todayKey())) / 86400000); }
+function rtDiff(r) { const n = rtNext(r); return n ? Math.round((parseKey(n) - parseKey(todayKey())) / 86400000) : Infinity; }
+function agoText(k) { const d = Math.round((parseKey(todayKey()) - parseKey(k)) / 86400000); return d === 0 ? 'today' : d === 1 ? 'yesterday' : d < 14 ? `${d} days ago` : d < 60 ? `${Math.round(d / 7)} weeks ago` : `${Math.round(d / 30)} months ago`; }
 function rtRhythm(r) {
+  if (rtNone(r)) return 'As needed';
   const u = r.unit === 'month' ? 'month' : r.unit === 'week' ? 'week' : 'day';
   return r.every === 1 ? (u === 'day' ? 'Daily' : u === 'week' ? 'Weekly' : 'Monthly') : `Every ${r.every} ${u}s`;
 }
 function rtOccId(wid, r) { return `r:${r.id}:${rtNext(r)}`; }
 function sheetRoutine(w, rid) {
   const r = (w.config.items || []).find((x) => x.id === rid) || null; const isNew = !r;
-  const v = r || { name: '', every: 1, unit: 'week', mode: 'flex', start: todayKey(), alert: true, time: '09:00' };
+  const v = r || { name: '', every: 1, unit: 'week', mode: 'flex', start: todayKey(), alert: true, time: '09:00', last: null };
   openSheet(`<h2>${isNew ? 'New routine' : 'Edit routine'}</h2><form data-f="rt" data-wid="${w.id}" data-item="${r?.id || ''}">
     <div class="field"><label>What is it?</label><input name="name" value="${esc(v.name)}" placeholder="e.g. Water plants" required autocomplete="off"></div>
-    <div class="two"><div class="field"><label>Every</label><input name="every" type="number" inputmode="numeric" min="1" value="${v.every}"></div>
-      <div class="field"><label>&nbsp;</label><select name="unit">${[['day', 'days'], ['week', 'weeks'], ['month', 'months']].map(([k, l]) => `<option value="${k}" ${v.unit === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div>
-    <div class="field"><label>${isNew ? 'First one due' : 'Schedule starts'}</label><input name="start" type="date" value="${esc(v.start || todayKey())}"></div>
+    <div class="field"><label>How often</label><select name="unit" data-rt-unit>${[['day', 'Every few days'], ['week', 'Every few weeks'], ['month', 'Every few months'], ['none', 'No set schedule (as needed)']].map(([k, l]) => `<option value="${k}" ${(v.unit || 'week') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+    <div class="rt-cad" ${rtNone(v) ? 'hidden' : ''}><div class="field"><label>Every how many?</label><input name="every" type="number" inputmode="numeric" min="1" value="${v.every || 1}"></div></div>
+    <div class="field"><label>Last done</label><input name="last" type="date" value="${esc(v.last || '')}" max="${todayKey()}"><div class="hint" style="font-size:12px;margin-top:4px">It’s only overdue once the full time has passed since this date.</div></div>
+    <div class="rt-none" ${rtNone(v) ? '' : 'hidden'}><div class="field"><label>Remind me next on (optional)</label><input name="remindOn" type="date" value="${esc(v.remindOn || '')}"></div></div>
+    <div class="rt-cad" ${rtNone(v) ? 'hidden' : ''}>
     <div class="field"><label>When I do it late or early</label><select name="mode">
       <option value="flex" ${v.mode !== 'fixed' ? 'selected' : ''}>Count from when I did it (hair, nails)</option>
       <option value="fixed" ${v.mode === 'fixed' ? 'selected' : ''}>Keep the set schedule (rent on the 1st)</option></select></div>
-    <label class="toggle"><span>Remind me on the due day<br><small style="color:var(--text-3)">Through Reminders, next time your iPhone syncs</small></span><input type="checkbox" name="alert" ${v.alert !== false ? 'checked' : ''}></label>
+    <div class="field"><label>Set schedule starts (only for a set schedule)</label><input name="start" type="date" value="${esc(v.start || todayKey())}"></div></div>
+    <label class="toggle"><span>Remind me on the ${rtNone(v) ? 'reminder' : 'due'} day<br><small style="color:var(--text-3)">Through Reminders, next time your iPhone syncs</small></span><input type="checkbox" name="alert" ${v.alert !== false ? 'checked' : ''}></label>
     <div class="field"><label>Reminder time</label><input name="time" type="time" value="${esc(v.time || '09:00')}"></div>
-    ${!isNew && r.last ? `<div class="hint">Last done ${fmtDay(parseKey(r.last).toISOString())}. Next due ${fmtDay(parseKey(rtNext(r)).toISOString())}.</div>` : ''}
+    ${!isNew && r.last && rtNext(r) && !rtNone(r) ? `<div class="hint">Next due ${fmtDay(parseKey(rtNext(r)).toISOString())}.</div>` : ''}
     <button class="btn" type="submit">${isNew ? 'Add routine' : 'Save'}</button>
     ${!isNew ? `<button class="btn danger" type="button" data-a="rt-del" data-wid="${w.id}" data-item="${r.id}">Delete routine</button>` : ''}
   </form>`, (sh) => { if (isNew) setTimeout(() => sh.querySelector('[name=name]').focus(), 300); });
@@ -1267,7 +1325,7 @@ function sheetRoutine(w, rid) {
 function routineReminders() {
   const out = [], current = new Set(); const t = todayKey(); const horizon = addDays(t, 7);
   for (const w of S.widgets.filter((x) => x.type === 'routines')) for (const r of w.config.items || []) {
-    const due = rtNext(r); const id = `r:${r.id}:${due}`; current.add(id);
+    const due = rtNext(r); if (!due) continue; const id = `r:${r.id}:${due}`; current.add(id);
     if (r.alert === false || due > horizon || r.last === due) continue;
     if ((S.routineSent || []).includes(id)) continue;
     out.push({ id, title: r.name, due: `${due < t ? t : due}T${r.time || '09:00'}:00`, alert: 1 });
@@ -2080,15 +2138,19 @@ document.addEventListener('click', (e) => {
     }
     case 'cl-del': { const w = widget(wid); w.config.items = w.config.items.filter((x) => x.id !== el.dataset.item); save(); if (el.closest('.sheet')) closeSheet(); render(); break; }
     case 'cl-edit': sheetClItem(widget(wid), el.dataset.item); break;
-    case 'cl-store': sheetStore(widget(wid), el.dataset.store); break;
+    case 'cl-store': sheetStore(widget(wid), el.dataset.store, el.dataset.parent); break;
     case 'cl-shut': { const w = widget(wid); w.config.shut = { ...(w.config.shut || {}), [el.dataset.store]: !w.config.shut?.[el.dataset.store] }; save(); render(); break; }
     case 'cl-store-move': {
-      const w = widget(wid); const a = w.config.stores; const i = a.findIndex((x) => x.id === el.dataset.store); const j = i + Number(el.dataset.d);
+      const w = widget(wid); const a = w.config.stores; const i = a.findIndex((x) => x.id === el.dataset.store); const d = Number(el.dataset.d);
+      let j = i + d; while (j >= 0 && j < a.length && (a[j].parent || '') !== (a[i].parent || '')) j += d;
       if (j < 0 || j >= a.length) return; [a[i], a[j]] = [a[j], a[i]]; save(); render(); toast('Moved'); break;
     }
     case 'cl-store-del': {
       const w = widget(wid); const sid = el.dataset.store;
-      w.config.stores = (w.config.stores || []).filter((x) => x.id !== sid); w.config.items.forEach((it) => { if (it.store === sid) delete it.store; });
+      const gone = (w.config.stores || []).find((x) => x.id === sid);
+      (w.config.stores || []).forEach((x) => { if (x.parent === sid) delete x.parent; }); // its sections become stores
+      w.config.stores = (w.config.stores || []).filter((x) => x.id !== sid);
+      w.config.items.forEach((it) => { if (it.store === sid) { if (gone?.parent) it.store = gone.parent; else delete it.store; } });
       save(); closeSheet(); render(); break;
     }
     case 'hb-edit': sheetHabit(widget(wid), el.dataset.item); break;
@@ -2103,7 +2165,7 @@ document.addEventListener('click', (e) => {
       const w = widget(wid); const r = w.config.items.find((x) => x.id === el.dataset.item); const t = todayKey();
       r.history ??= [];
       if (r.last === t) { r.history = r.history.filter((h) => h !== t); r.last = r.history[r.history.length - 1] || null; toast('Undone'); }
-      else { r.history = [...r.history.filter((h) => h !== t), t].slice(-30); r.last = t; toast(`✓ ${r.name} · next ${fmtDay(parseKey(rtNext(r)).toISOString())}`); }
+      else { r.history = [...r.history.filter((h) => h !== t), t].slice(-30); r.last = t; if (rtNone(r)) { r.remindOn = null; toast(`✓ ${r.name} · tap it to set a reminder for next time`); } else toast(`✓ ${r.name} · next ${fmtDay(parseKey(rtNext(r)).toISOString())}`); }
       save(); render(); break;
     }
     case 'rt-del': { const w = widget(wid); const r = w.config.items.find((x) => x.id === el.dataset.item); if (!confirm(`Delete "${r.name}"?`)) return; w.config.items = w.config.items.filter((x) => x.id !== r.id); save(); closeSheet(); render(); break; }
@@ -2198,10 +2260,11 @@ document.addEventListener('submit', (e) => {
     save(); render(); refocus(`form[data-f="hb-add"][data-wid="${f.dataset.wid}"] input`);
   } else if (kind === 'rt') {
     const w = widget(f.dataset.wid); w.config.items ??= [];
-    const rec = { name: String(fd.get('name') || '').trim(), every: Math.max(1, Math.round(num(fd.get('every')) || 1)), unit: fd.get('unit'), mode: fd.get('mode'), start: fd.get('start') || todayKey(), alert: !!fd.get('alert'), time: fd.get('time') || '09:00' };
+    const last = fd.get('last') || null;
+    const rec = { name: String(fd.get('name') || '').trim(), every: Math.max(1, Math.round(num(fd.get('every')) || 1)), unit: fd.get('unit'), mode: fd.get('mode'), start: fd.get('start') || todayKey(), alert: !!fd.get('alert'), time: fd.get('time') || '09:00', remindOn: fd.get('unit') === 'none' ? (fd.get('remindOn') || null) : null };
     if (!rec.name) return;
-    if (f.dataset.item) Object.assign(w.config.items.find((x) => x.id === f.dataset.item), rec);
-    else w.config.items.push({ id: uid(), ...rec, last: null, history: [] });
+    if (f.dataset.item) { const r = w.config.items.find((x) => x.id === f.dataset.item); Object.assign(r, rec); r.history ??= []; if (last !== r.last) { if (last && !r.history.includes(last)) r.history = [...r.history, last].sort().slice(-30); r.last = last; } }
+    else w.config.items.push({ id: uid(), ...rec, last, history: last ? [last] : [] });
     save(); closeSheet(); render(); toast(f.dataset.item ? 'Saved' : 'Routine added');
   } else if (kind === 'hb-item') {
     const w = widget(f.dataset.wid); const it = w.config.items.find((x) => x.id === f.dataset.item); const t = (fd.get('text') || '').trim();
@@ -2210,7 +2273,7 @@ document.addEventListener('submit', (e) => {
     const w = widget(f.dataset.wid); const name = (fd.get('name') || '').trim(); if (!name) return;
     w.config.stores ??= [];
     if (f.dataset.store) { const st = w.config.stores.find((x) => x.id === f.dataset.store); if (st) st.name = name; }
-    else w.config.stores.push({ id: uid(), name });
+    else w.config.stores.push({ id: uid(), name, ...(f.dataset.parent ? { parent: f.dataset.parent } : {}) });
     save(); closeSheet(); render();
   } else if (kind === 'cl-item') {
     const w = widget(f.dataset.wid); const it = w.config.items.find((x) => x.id === f.dataset.item); const t = (fd.get('text') || '').trim();

@@ -591,3 +591,30 @@ body::before { display: none; }
   :root:not([data-theme="light"]) .tile.fill .t-stocks .chg { background: rgba(255,255,255,.07); } }
 :root[data-theme="dark"] .tile.fill .t-row .check { background: transparent; border-color: var(--text-3); }
 :root[data-theme="dark"] .tile.fill .t-stocks .chg { background: rgba(255,255,255,.07); }
+
+/* ---------- v14: week dots, nested shopping sections ---------- */
+.wkdots { display: flex; justify-content: space-between; margin-top: 8px; }
+.wkd { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.wkd i { width: 13px; height: 13px; border-radius: 50%; border: 1.5px solid color-mix(in srgb, var(--text) 25%, transparent); box-sizing: border-box; }
+.wkd span { font-size: 10px; font-weight: 600; color: color-mix(in srgb, var(--text) 50%, transparent); }
+.wkd.today span { color: var(--text); }
+.wkd.today i { outline: 2px solid color-mix(in srgb, var(--text) 30%, transparent); outline-offset: 1.5px; }
+.wkd i.run, .wk-key i.run { background: var(--accent); border-color: var(--accent); }
+.wkd i.lift, .wk-key i.lift { background: #2f2b27; border-color: #2f2b27; }
+.wkd i.both { background: linear-gradient(90deg, var(--accent) 50%, #2f2b27 50%); border-color: transparent; }
+.wkd i.other, .wk-key i.other { background: color-mix(in srgb, var(--text) 22%, transparent); border-color: transparent; }
+.wkdots.big { margin: 2px 4px 6px; }
+.wkdots.big .wkd i { width: 22px; height: 22px; }
+.wkdots.big .wkd span { font-size: 12px; }
+.wk-key { display: flex; gap: 14px; justify-content: center; font-size: 12px; color: var(--text-2); margin-bottom: 12px; }
+.wk-key span { display: flex; align-items: center; gap: 5px; }
+.wk-key i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+:root[data-theme="dark"] .wkd i.lift, :root[data-theme="dark"] .wk-key i.lift { background: #f5efe4; border-color: #f5efe4; }
+:root[data-theme="dark"] .wkd i.both { background: linear-gradient(90deg, var(--accent) 50%, #f5efe4 50%); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .wkd i.lift, :root:not([data-theme="light"]) .wk-key i.lift { background: #f5efe4; border-color: #f5efe4; }
+  :root:not([data-theme="light"]) .wkd i.both { background: linear-gradient(90deg, var(--accent) 50%, #f5efe4 50%); } }
+.k-exercise .t-big.ex-big { margin-top: 8px; }
+.cl-sub { margin-left: 14px; padding-left: 10px; border-left: 2px solid var(--line); }
+.cl-sec.sub { margin-top: 8px; }
+.cl-sec.sub .cl-sec-h b { text-transform: none; letter-spacing: 0; font-size: 14px; color: var(--text); }
+.cl-addsub { display: block; font-size: 13px; margin: 8px 0 2px 24px; color: var(--accent); }
