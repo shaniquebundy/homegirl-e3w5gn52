@@ -47,7 +47,7 @@ const ICON = {
 
 // ---------- state ----------
 const KEY = 'lifeboard.v1';
-const APP_VERSION = '15 · Dec 17';
+const APP_VERSION = '18 · Dec 21';
 const W = (type, title, icon, config = {}, cat) => ({ id: uid(), type, title, icon, hidden: false, cat: cat || catFor(type), config });
 const CATS = [['productivity', 'Productivity'], ['health', 'Health'], ['finances', 'Finances']];
 function catFor(type) {
@@ -453,8 +453,8 @@ const TILE = {
       return seg + `<div class="t-big">${r.open.length}<small>open</small></div>
         <div class="t-clients">${cs.slice(0, 4).map(({ c, n }) => `<span style="--c1:${clientColor(c.color)[0]};--c2:${clientColor(c.color)[1]}">${esc(c.name)} <b>${n}</b></span>`).join('') || '<span class="t-sub" style="margin:0">All clear</span>'}</div>`;
     }
-    return seg + `<div class="t-rows">${r.open.slice(0, 2).map((t) => `<div class="t-row"><button class="check" data-a="todo-toggle" data-id="${t.id}" aria-label="Done">${ICON.check}</button><span>${esc(t.text)}</span></div>`).join('') || '<div class="t-mid" style="margin-top:6px">All clear ✓</div>'}</div>
-      ${r.open.length > 2 ? `<div class="t-sub">+${r.open.length - 2} more</div>` : ''}`;
+    return seg + `<div class="t-big t-big-todo">${r.open.length}<small>open</small></div><div class="t-rows">${r.open.slice(0, 1).map((t) => `<div class="t-row"><button class="check" data-a="todo-toggle" data-id="${t.id}" aria-label="Done">${ICON.check}</button><span>${esc(t.text)}</span></div>`).join('') || '<div class="t-mid" style="margin-top:6px">All clear ✓</div>'}</div>
+`;
   },
   stocks(w) {
     const syms = w.config.symbols;
@@ -496,7 +496,7 @@ function renderDetail(w) {
       <div class="pills">${META[w.type] ? `<span class="d-meta">${META[w.type](w)}</span>` : ''}<button class="pill icon" data-a="edit-widget" data-id="${w.id}" aria-label="Settings">${ICON.dots}</button></div>
     </div>
     <h1 class="title d-title"><span>${esc(w.icon)}</span> ${esc(w.title)}</h1>
-    ${dated ? renderWeek() : '<div style="height:14px"></div>'}
+    ${dated ? renderWeek(w.type === 'number') : '<div style="height:14px"></div>'}
     ${hasCtx ? `<div class="seg d-seg"><button class="${ctx() === 'personal' ? 'on' : ''}" data-a="ctx" data-v="personal">Personal</button><button class="${ctx() === 'work' ? 'on' : ''}" data-a="ctx" data-v="work">Work</button></div>` : ''}
     <section class="card d-card" data-wid="${w.id}">${body}</section>
     <div class="stack" style="margin-top:12px">${trendDetail(w)}</div>`;
@@ -515,9 +515,9 @@ function closeTile(fromPop) {
 }
 window.addEventListener('popstate', () => { if (detail) closeTile(true); });
 
-function renderWeek() {
+function renderWeek(past) {
   const base = parseKey(sel); const dow = (base.getDay() + 6) % 7; // Monday first
-  const mon = addDays(sel, -dow);
+  const mon = past ? addDays(todayKey(), -6) : addDays(sel, -dow); // past: the 7 days ending today
   const habitWs = S.widgets.filter((w) => w.type === 'checkin');
   let out = '<div class="week">';
   for (let i = 0; i < 7; i++) {
@@ -600,35 +600,34 @@ const RENDER = {
   },
 
   routines(w) {
-    const items = (w.config.items || []).slice();
+    const all = w.config.items || []; const items = all.slice();
     const addBtn = `<button class="near-btn" data-a="rt-new" data-wid="${w.id}">${ICON.plus.replace('<svg', '<svg style="width:13px;height:13px;display:inline;vertical-align:-2px"')} Add routine</button>`;
     if (!items.length) return `<div class="empty" style="margin-bottom:8px">Things you do on a rhythm. Tap one to start, or add your own.</div>
       <div class="chips">${RT_SUGGEST.map(([n, e, u]) => `<button class="chip" style="padding-right:12px" data-a="rt-quick" data-wid="${w.id}" data-name="${esc(n)}" data-every="${e}" data-unit="${u}">${esc(n)} · ${rtRhythm({ every: e, unit: u })}</button>`).join('')}</div>${addBtn}`;
     const t = todayKey();
     items.sort((a, b) => (a.last === t) - (b.last === t) || rtNone(a) - rtNone(b) || (rtDiff(a) === rtDiff(b) ? 0 : rtDiff(a) < rtDiff(b) ? -1 : 1));
-    return `<div class="rows">${items.map((r) => {
-      const d = rtDiff(r), doneToday = r.last === t;
-      const due = rtNext(r);
-      let tag = '', sub = '';
-      if (rtNone(r)) {
-        if (doneToday) tag = '<span class="tag green">Done today</span>';
-        else if (r.remindOn && d <= 0) tag = `<span class="tag amber">${d < 0 ? 'Reminder passed' : 'Reminder today'}</span>`;
-        sub = r.last ? `Last ${fmtDay(parseKey(r.last).toISOString())} · ${agoText(r.last)}` : 'Not done yet';
-        if (r.remindOn && d > 0) sub += ` · 🔔 ${parseKey(r.remindOn).toLocaleDateString([], { month: 'short', day: 'numeric' })}`;
-        return `<div class="row">
-        <button class="check ${doneToday ? 'on' : ''}" data-a="rt-done" data-wid="${w.id}" data-item="${r.id}" aria-label="${doneToday ? 'Undo' : 'Done'}">${ICON.check}</button>
-        <button class="txt" style="text-align:left" data-a="rt-edit" data-wid="${w.id}" data-item="${r.id}"><div class="t">${esc(r.name)}</div><div class="s">${sub}</div></button>${tag || `<button class="tag" data-a="rt-edit" data-wid="${w.id}" data-item="${r.id}" data-focus="remind">${r.remindOn ? '🔔' : '🔔 Set'}</button>`}</div>`;
-      }
-      if (doneToday) { tag = '<span class="tag green">Done today</span>'; sub = `Next ${fmtDay(parseKey(rtNext(r)).toISOString())}`; }
-      else if (!r.last && r.mode !== 'fixed') { tag = ''; sub = 'Tap ✓ the next time you do it'; }
-      else if (d < 0) { tag = `<span class="tag red">${-d} day${d === -1 ? '' : 's'} overdue</span>`; }
-      else if (d === 0) { tag = '<span class="tag amber">Due today</span>'; }
-      else { sub = d === 1 ? 'Tomorrow' : d < 7 ? `In ${d} days · ${parseKey(due).toLocaleDateString([], { weekday: 'short' })}` : `In ${d} days`; }
-      const last = r.last && !doneToday ? `last ${fmtDay(parseKey(r.last).toISOString())}` : '';
-      return `<div class="row">
-        <button class="check ${doneToday ? 'on' : ''}" data-a="rt-done" data-wid="${w.id}" data-item="${r.id}" aria-label="${doneToday ? 'Undo' : 'Done'}">${ICON.check}</button>
-        <button class="txt" style="text-align:left" data-a="rt-edit" data-wid="${w.id}" data-item="${r.id}"><div class="t">${esc(r.name)}</div><div class="s">${[sub, last, rtRhythm(r)].filter(Boolean).join(' · ')}</div></button>${tag}</div>`;
-    }).join('')}</div>${(() => { const left = RT_SUGGEST.filter(([n]) => !items.some((r) => r.name.toLowerCase() === n.toLowerCase())); return items.length < 6 && left.length ? `<div class="chips" style="margin-top:10px">${left.slice(0, 4).map(([n, e, u]) => `<button class="chip" style="padding-right:12px;opacity:.85" data-a="rt-quick" data-wid="${w.id}" data-name="${esc(n)}" data-every="${e}" data-unit="${u}">+ ${esc(n)}</button>`).join('')}</div>` : ''; })()}${addBtn}`;
+    const list = items.map((r) => {
+      const col = rtColor(r, all); const d = rtDiff(r), doneToday = r.last === t; const due = rtNext(r);
+      let status = '', cls = '', pct = 0;
+      const len = rtNone(r) ? 0 : Math.round((parseKey(rtAdd(r.last || t, r, 1)) - parseKey(r.last || t)) / 86400000) || 1;
+      if (doneToday) { status = 'Done today'; cls = 'ok'; pct = 0; }
+      else if (rtNone(r)) { status = r.remindOn ? (d < 0 ? 'Reminder passed' : d === 0 ? 'Reminder today' : `🔔 ${parseKey(r.remindOn).toLocaleDateString([], { month: 'short', day: 'numeric' })}`) : 'As needed'; cls = r.remindOn && d <= 0 ? 'due' : 'calm'; }
+      else if (!r.last && r.mode !== 'fixed') { status = 'Not started'; cls = 'calm'; }
+      else if (d < 0) { status = `${-d} day${d === -1 ? '' : 's'} overdue`; cls = 'late'; pct = 100; }
+      else if (d === 0) { status = 'Due today'; cls = 'due'; pct = 100; }
+      else { status = d === 1 ? 'Tomorrow' : `In ${d} days`; pct = Math.max(4, Math.min(100, (1 - d / len) * 100)); }
+      const lastTxt = r.last ? `Last ${parseKey(r.last).toLocaleDateString([], { month: 'short', day: 'numeric' })} · ${agoText(r.last)}` : 'Not done yet';
+      return `<div class="rt-row" style="--rc:${col}">
+        <span class="rt-sw" aria-hidden="true"></span>
+        <button class="txt rt-main" data-a="rt-edit" data-wid="${w.id}" data-item="${r.id}">
+          <div class="rt-top"><span class="t">${esc(r.name)}</span><span class="rt-st ${cls}">${status}</span></div>
+          <div class="s">${lastTxt} · ${rtRhythm(r)}</div>
+          ${rtNone(r) ? '' : `<div class="rt-bar" aria-hidden="true"><i style="width:${pct}%"></i></div>`}
+        </button>
+        <button class="check ${doneToday ? 'on' : ''}" data-a="rt-done" data-wid="${w.id}" data-item="${r.id}" aria-label="${doneToday ? 'Undo ' : 'Done, '}${esc(r.name)}">${ICON.check}</button></div>`;
+    }).join('');
+    const left = RT_SUGGEST.filter(([n]) => !items.some((r) => r.name.toLowerCase() === n.toLowerCase()));
+    return rtCalendar(w) + `<div class="rt-list">${list}</div>${items.length < 6 && left.length ? `<div class="chips" style="margin-top:10px">${left.slice(0, 4).map(([n, e, u]) => `<button class="chip" style="padding-right:12px;opacity:.85" data-a="rt-quick" data-wid="${w.id}" data-name="${esc(n)}" data-every="${e}" data-unit="${u}">+ ${esc(n)}</button>`).join('')}</div>` : ''}${addBtn}`;
   },
 
   checklist(w) {
@@ -741,11 +740,17 @@ const RENDER = {
     const mi = wk.reduce((x, a) => x + (a.dist || 0), 0) / 1609.34; const secs = wk.reduce((x, a) => x + (a.time || 0), 0);
     const recent = acts.filter((a) => a.date.slice(0, 10) <= sel).slice(0, 4);
     const loggedToday = acts.some((a) => a.date.slice(0, 10) === sel);
-    const ws = weekStats(sel);
-    return `${weekDots(ws, true)}<div class="ex-tot"><div><b>${fmtNum(ws.mins)}</b><small>min this week</small></div><div><b>${wk.length}</b><small>workouts</small></div><div><b>${fmtNum(ws.miles, 1)}</b><small>miles run</small></div></div>
+    const ws = weekStats(sel); const curMon = addDays(todayKey(), -((parseKey(todayKey()).getDay() + 6) % 7));
+    const wkMon = ws.days[0].k; const ago = Math.round((parseKey(curMon) - parseKey(wkMon)) / (7 * 86400000));
+    const fmtS = (k) => parseKey(k).toLocaleDateString([], { month: 'short', day: 'numeric' });
+    const nav = `<div class="wk-nav"><button class="rc-nav" data-a="wk-shift" data-d="-7" aria-label="Previous week">‹</button>
+      <div><b>${ago === 0 ? 'This week' : ago === 1 ? 'Last week' : `${ago} weeks ago`}</b><small>${fmtS(wkMon)} – ${fmtS(addDays(wkMon, 6))}</small></div>
+      <button class="rc-nav" data-a="wk-shift" data-d="7" aria-label="Next week" ${ago <= 0 ? 'style="visibility:hidden"' : ''}>›</button></div>`;
+    const weekList = [...ws.wk].sort((a, b) => b.date.localeCompare(a.date));
+    return `${nav}${weekDots(ws, true)}<div class="ex-tot"><div><b>${fmtNum(ws.mins)}</b><small>minutes</small></div><div><b>${ws.wk.length}</b><small>workouts</small></div><div><b>${fmtNum(ws.miles, 1)}</b><small>miles run</small></div></div>
       ${mins != null ? `<div class="wx-stats" style="margin:0 0 6px"><span>⏱️ ${Math.round(mins)} exercise min ${sel === todayKey() ? 'today' : 'that day'} · Apple Health</span></div>` : ''}
       ${mins > 0 && !loggedToday ? `<button class="nudge" data-a="wo-log" data-min="${Math.round(mins)}">You have ${Math.round(mins)} exercise minutes ${sel === todayKey() ? 'today' : 'that day'}. <b>Log what you did</b></button>` : ''}
-      ${recent.map((a) => `<div class="act-row" ${a.manual ? `data-a="wo-edit" data-id="${a.id}" role="button"` : ''}><span class="ae">${actEmoji(a.type)}</span><div class="txt"><div class="t">${esc(a.name)}</div><div class="s">${[a.dist ? fmtNum(a.dist / 1609.34, 1) + ' mi' : '', a.time ? fmtDur(a.time) : '', /^Run|^Running/.test(a.type) && a.dist ? pace(a) : ''].filter(Boolean).join(' · ')}</div></div><span class="meta" style="font-size:12px;color:var(--text-3)">${fmtDay(a.date)}</span></div>`).join('') || '<div class="empty">No workouts yet.</div>'}
+      ${weekList.map((a) => `<div class="act-row" ${a.manual ? `data-a="wo-edit" data-id="${a.id}" role="button"` : ''}><span class="ae">${actEmoji(a.type)}</span><div class="txt"><div class="t">${esc(a.name)}</div><div class="s">${[a.dist ? fmtNum(a.dist / 1609.34, 1) + ' mi' : '', a.time ? fmtDur(a.time) : '', /^Run|^Running/.test(a.type) && a.dist ? pace(a) : ''].filter(Boolean).join(' · ')}</div></div><span class="meta" style="font-size:12px;color:var(--text-3);text-align:right">${fmtDay(a.date)}${/T\d\d:\d\d/.test(a.date) ? `<br>${new Date(a.date).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}</span></div>`).join('') || `<div class="empty">No workouts ${ago === 0 ? 'yet this week' : 'that week'}.</div>`}
       ${st.access && st.err ? `<div class="hint" style="color:var(--bad);margin-top:6px">${esc(st.err)}</div>` : ''}
       <button class="near-btn" data-a="wo-log">${ICON.plus.replace('<svg', '<svg style="width:13px;height:13px;display:inline;vertical-align:-2px"')} Log a workout</button>`;
   },
@@ -802,7 +807,7 @@ function pace(a) { const p = a.time / (a.dist / 1609.34); return `${Math.floor(p
 const isRun = (a) => /run|jog/i.test(`${a.type} ${a.name}`);
 const isLift = (a) => /strength|lift|weight|functional|traditional|core/i.test(`${a.type} ${a.name}`);
 function weekStats(day) {
-  const mon = addDays(day, -((parseKey(day).getDay() + 6) % 7));
+  const mon = addDays(day, -((parseKey(day).getDay() + 6) % 7)); // Monday of that week
   const wk = workoutList().filter((a) => { const k = a.date.slice(0, 10); return k >= mon && k <= addDays(mon, 6); });
   const days = [0, 1, 2, 3, 4, 5, 6].map((i) => { const k = addDays(mon, i); const as = wk.filter((a) => a.date.slice(0, 10) === k); return { k, run: as.some(isRun), lift: as.some(isLift), other: as.some((a) => !isRun(a) && !isLift(a)) }; });
   const mins = Math.round(wk.reduce((x, a) => x + (a.time || 0), 0) / 60);
@@ -814,7 +819,7 @@ function weekDots(st, big) {
   return `<div class="wkdots ${big ? 'big' : ''}">${st.days.map((d, i) => {
     const cls = d.run && d.lift ? 'both' : d.run ? 'run' : d.lift ? 'lift' : d.other ? 'other' : '';
     const label = `${parseKey(d.k).toLocaleDateString([], { weekday: 'long' })}: ${d.run && d.lift ? 'ran and lifted' : d.run ? 'ran' : d.lift ? 'lifted' : d.other ? 'worked out' : 'rest'}`;
-    return `<div class="wkd${d.k === t ? ' today' : ''}" aria-label="${label}"><i class="${cls}"></i><span>${'MTWTFSS'[i]}</span></div>`;
+    return `<div class="wkd${d.k === t ? ' today' : ''}" aria-label="${label}"><i class="${cls}"></i><span>${parseKey(d.k).toLocaleDateString([], { weekday: 'narrow' })}</span></div>`;
   }).join('')}</div>${big ? '<div class="wk-key"><span><i class="run"></i>Run</span><span><i class="lift"></i>Lift</span><span><i class="other"></i>Other</span></div>' : ''}`;
 }
 function workoutList() {
@@ -1283,6 +1288,30 @@ function rtAdd(k, r, n) {
   return addDays(k, n * r.every * (r.unit === 'week' ? 7 : 1));
 }
 const rtNone = (r) => r.unit === 'none';
+const RT_COLORS = ['#c0573f', '#c99a2e', '#6e8c58', '#5f7fa3', '#9a5e86', '#3f8a86', '#b5763c', '#7c6f62'];
+function rtColor(r, all) { if (r.color) return r.color; const i = Math.max(0, (all || []).findIndex((x) => x.id === r.id)); return RT_COLORS[i % RT_COLORS.length]; }
+let rtMonth = null; // 'YYYY-MM' shown in the routines calendar
+function rtCalendar(w) {
+  const all = w.config.items || []; const t = todayKey();
+  const ym = rtMonth || t.slice(0, 7); const [y, m] = ym.split('-').map(Number);
+  const first = new Date(y, m - 1, 1); const days = new Date(y, m, 0).getDate(); const lead = (first.getDay() + 6) % 7;
+  const done = {}, due = {};
+  for (const r of all) {
+    const col = rtColor(r, all);
+    for (const h of new Set([...(r.history || []), ...(r.last ? [r.last] : [])])) (done[h] ||= []).push(col);
+    const n = rtNext(r); if (n && n >= t && r.last !== t) (due[n] ||= []).push(col);
+  }
+  let cells = '';
+  for (let i = 0; i < lead; i++) cells += '<div class="rc-cell blank"></div>';
+  for (let dd = 1; dd <= days; dd++) {
+    const k = `${y}-${pad(m)}-${pad(dd)}`; const dn = done[k] || [], du = due[k] || [];
+    cells += `<div class="rc-cell${k === t ? ' today' : ''}${k > t ? ' fut' : ''}"><span class="rc-n">${dd}</span><span class="rc-dots">${dn.slice(0, 4).map((c) => `<i style="background:${c}"></i>`).join('')}${du.slice(0, 3).map((c) => `<i class="due" style="border-color:${c}"></i>`).join('')}</span></div>`;
+  }
+  const name = first.toLocaleDateString([], { month: 'long', year: 'numeric' });
+  return `<div class="rt-cal"><div class="rc-h"><button class="rc-nav" data-a="rt-month" data-d="-1" aria-label="Previous month">‹</button><b>${name}</b><button class="rc-nav" data-a="rt-month" data-d="1" aria-label="Next month">›</button></div>
+    <div class="rc-grid">${'MTWTFSS'.split('').map((x) => `<div class="rc-dow">${x}</div>`).join('')}${cells}</div>
+    <div class="rc-key"><span><i></i>Done</span><span><i class="due"></i>Next due</span></div></div>`;
+}
 function rtNext(r) {
   const t = todayKey();
   if (rtNone(r)) return r.remindOn || null;
@@ -1306,6 +1335,7 @@ function sheetRoutine(w, rid) {
   const v = r || { name: '', every: 1, unit: 'week', mode: 'flex', start: todayKey(), alert: true, time: '09:00', last: null };
   openSheet(`<h2>${isNew ? 'New routine' : 'Edit routine'}</h2><form data-f="rt" data-wid="${w.id}" data-item="${r?.id || ''}">
     <div class="field"><label>What is it?</label><input name="name" value="${esc(v.name)}" placeholder="e.g. Water plants" required autocomplete="off"></div>
+    <div class="field"><label>Color</label><div class="rt-colors">${RT_COLORS.map((c) => `<label><input type="radio" name="color" value="${c}" ${(r ? rtColor(r, w.config.items) : RT_COLORS[(w.config.items || []).length % RT_COLORS.length]) === c ? 'checked' : ''}><span style="background:${c}"></span></label>`).join('')}</div></div>
     <div class="field"><label>How often</label><select name="unit" data-rt-unit>${[['day', 'Every few days'], ['week', 'Every few weeks'], ['month', 'Every few months'], ['none', 'No set schedule (as needed)']].map(([k, l]) => `<option value="${k}" ${(v.unit || 'week') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
     <div class="rt-cad" ${rtNone(v) ? 'hidden' : ''}><div class="field"><label>Every how many?</label><input name="every" type="number" inputmode="numeric" min="1" value="${v.every || 1}"></div></div>
     <div class="field"><label>Last done</label><input name="last" type="date" value="${esc(v.last || '')}" max="${todayKey()}"><div class="hint" style="font-size:12px;margin-top:4px">It’s only overdue once the full time has passed since this date.</div></div>
@@ -1585,25 +1615,50 @@ async function refreshMTA(force = false) {
 }
 
 // ---------- weather (Open-Meteo, no key) ----------
-function wxBody(w, d, u) {
-    const cur = d.current; const di = Math.max(0, d.daily.time.indexOf(sel));
+function wxDays(d) {
+  const dl = d.daily; const t = todayKey();
+  const idx = dl.time.map((k, i) => [k, i]).filter(([k]) => k >= t);
+  if (!idx.length) return '';
+  const lo = Math.min(...idx.map(([, i]) => dl.temperature_2m_min[i])), hi = Math.max(...idx.map(([, i]) => dl.temperature_2m_max[i])); const span = (hi - lo) || 1;
+  return `<div class="wx-days-h">Next ${idx.length} days</div><div class="wx-days">${idx.map(([k, i]) => {
+    const [ic, label] = wxInfo(dl.weather_code[i], true); const mn = dl.temperature_2m_min[i], mx = dl.temperature_2m_max[i]; const rain = dl.precipitation_probability_max[i] ?? 0;
+    const name = k === t ? 'Today' : k === addDays(t, 1) ? 'Tomorrow' : `${parseKey(k).toLocaleDateString([], { weekday: 'short' })} ${parseKey(k).getDate()}`;
+    return `<button class="wx-day ${k === sel ? 'on' : ''}" data-a="day" data-k="${k}" aria-label="${esc(name)}: ${esc(label)}, high ${Math.round(mx)}, low ${Math.round(mn)}">
+      <span class="n">${esc(name)}</span><span class="i">${ic}</span><span class="r">${rain >= 20 ? `💧${rain}%` : ''}</span>
+      <span class="lo">${Math.round(mn)}°</span><span class="rng"><i style="left:${((mn - lo) / span) * 100}%;right:${100 - ((mx - lo) / span) * 100}%"></i></span><span class="hi">${Math.round(mx)}°</span></button>`;
+  }).join('')}</div>`;
+}
+function wxBody(w, d, u) { return wxNow(w, d, u) + wxDays(d); }
+function wxHourCells(d, idxs) {
+  const H = d.hourly;
+  return `<div class="wx-hrs">${idxs.map((k) => {
+    const h = new Date(H.time[k]); const day = H.is_day ? H.is_day[k] : (h.getHours() >= 7 && h.getHours() < 17);
+    const fl = H.apparent_temperature?.[k]; const rain = H.precipitation_probability?.[k] ?? 0;
+    return `<div><small>${h.toLocaleTimeString([], { hour: 'numeric' }).replace(' ', '').toLowerCase()}</small><span>${wxInfo(H.weather_code[k], day)[0]}</span><b>${Math.round(H.temperature_2m[k])}°</b>${fl != null ? `<i>feels ${Math.round(fl)}°</i>` : ''}<em>${rain >= 20 ? `💧${rain}%` : '&nbsp;'}</em></div>`;
+  }).join('')}</div>`;
+}
+function wxNow(w, d, u) {
+    const cur = d.current; const di = Math.max(0, d.daily.time.indexOf(sel)); const dl = d.daily;
+    const tm = (iso) => iso ? new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '–';
+    const wind = u === 'C' ? 'km/h' : 'mph';
     if (sel !== todayKey()) {
-      if (d.daily.time.indexOf(sel) < 0) return '<div class="empty">No forecast for this day.</div>';
-      const [ic, label] = wxInfo(d.daily.weather_code[di], true);
-      return `<div class="wx"><div class="wx-main"><div class="wx-t">${Math.round(d.daily.temperature_2m_max[di])}°<small>/ ${Math.round(d.daily.temperature_2m_min[di])}°</small></div><div class="wx-c">${label}</div>
-        <div class="wx-f">Feels like ${Math.round(d.daily.apparent_temperature_max[di])}° / ${Math.round(d.daily.apparent_temperature_min[di])}°</div></div><div class="wx-ic">${ic}</div></div>
-        <div class="wx-stats"><span>💧 ${d.daily.precipitation_probability_max[di] ?? 0}% rain</span></div>`;
+      if (dl.time.indexOf(sel) < 0) return '<div class="empty">No forecast for this day.</div>';
+      const [ic, label] = wxInfo(dl.weather_code[di], true);
+      const idxs = d.hourly.time.map((t, k) => [t, k]).filter(([t]) => t.slice(0, 10) === sel && +t.slice(11, 13) >= 6).map(([, k]) => k);
+      const hum = d.hourly.relative_humidity_2m ? idxs.map((k) => d.hourly.relative_humidity_2m[k]).filter((x) => x != null) : [];
+      const name = parseKey(sel).toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+      return `<div class="wx-dayname">${esc(name)}</div><div class="wx"><div class="wx-main"><div class="wx-t">${Math.round(dl.temperature_2m_max[di])}°<small>/ ${Math.round(dl.temperature_2m_min[di])}°</small></div><div class="wx-c">${label}</div>
+        <div class="wx-f">Feels like <b>${Math.round(dl.apparent_temperature_max[di])}°</b> / ${Math.round(dl.apparent_temperature_min[di])}°</div></div><div class="wx-ic">${ic}</div></div>
+        <div class="wx-stats"><span>💧 ${dl.precipitation_probability_max[di] ?? 0}% rain</span>${dl.wind_speed_10m_max ? `<span>💨 up to ${Math.round(dl.wind_speed_10m_max[di])} ${wind}</span>` : ''}${hum.length ? `<span>Humidity ${Math.round(hum.reduce((a, b) => a + b, 0) / hum.length)}%</span>` : ''}${dl.uv_index_max ? `<span>UV ${Math.round(dl.uv_index_max[di])}</span>` : ''}${dl.sunrise ? `<span>🌅 ${tm(dl.sunrise[di])}</span><span>🌇 ${tm(dl.sunset[di])}</span>` : ''}</div>
+        ${idxs.length ? `<div class="wx-sub">Hour by hour</div>${wxHourCells(d, idxs)}` : ''}`;
     }
     const [ic, label] = wxInfo(cur.weather_code, cur.is_day);
     const nowH = d.hourly.time.findIndex((t) => t >= cur.time.slice(0, 13));
-    const hours = d.hourly.time.slice(nowH + 1, nowH + 7).map((t, i) => {
-      const k = nowH + 1 + i; const h = new Date(t); const day = h.getHours() >= 7 && h.getHours() < 17;
-      return `<div><small>${h.toLocaleTimeString([], { hour: 'numeric' }).replace(' ', '').toLowerCase()}</small><span>${wxInfo(d.hourly.weather_code[k], day)[0]}</span><b>${Math.round(d.hourly.temperature_2m[k])}°</b>${d.hourly.precipitation_probability[k] >= 30 ? `<em>${d.hourly.precipitation_probability[k]}%</em>` : ''}</div>`;
-    }).join('');
+    const idxs = []; for (let k = nowH + 1; k < Math.min(d.hourly.time.length, nowH + 13); k++) idxs.push(k);
     return `<div class="wx"><div class="wx-main"><div class="wx-t">${Math.round(cur.temperature_2m)}°<small>${u}</small></div><div class="wx-c">${label}</div>
         <div class="wx-f">Feels like <b>${Math.round(cur.apparent_temperature)}°</b></div></div><div class="wx-ic">${ic}</div></div>
-      <div class="wx-stats"><span>H ${Math.round(d.daily.temperature_2m_max[di])}° · L ${Math.round(d.daily.temperature_2m_min[di])}°</span><span>💧 ${d.daily.precipitation_probability_max[di] ?? 0}%</span><span>💨 ${Math.round(cur.wind_speed_10m)} ${u === 'C' ? 'km/h' : 'mph'}</span><span>Humidity ${Math.round(cur.relative_humidity_2m)}%</span></div>
-      ${hours ? `<div class="wx-hours">${hours}</div>` : ''}`;
+      <div class="wx-stats"><span>H ${Math.round(dl.temperature_2m_max[di])}° · L ${Math.round(dl.temperature_2m_min[di])}°</span><span>💧 ${dl.precipitation_probability_max[di] ?? 0}%</span><span>💨 ${Math.round(cur.wind_speed_10m)} ${wind}</span><span>Humidity ${Math.round(cur.relative_humidity_2m)}%</span>${dl.uv_index_max ? `<span>UV ${Math.round(dl.uv_index_max[di])}</span>` : ''}${dl.sunrise ? `<span>🌅 ${tm(dl.sunrise[di])}</span><span>🌇 ${tm(dl.sunset[di])}</span>` : ''}</div>
+      ${idxs.length ? `<div class="wx-sub">Next 12 hours</div>${wxHourCells(d, idxs)}` : ''}`;
 }
 function wxPlaces(w) { return w.config.places || []; }
 function wxKey(w) {
@@ -1655,7 +1710,7 @@ async function refreshWeather(force = false) {
   for (const w of S.widgets.filter((x) => x.type === 'weather' && !x.hidden)) {
     let k = wxKey(w); const c = w.config;
     const st = S.weather[k];
-    if (wxBusy[w.id] || (!force && st?.at && !st.err && Date.now() - new Date(st.at) < 15 * 60000 && st.unit === c.unit)) continue;
+    if (wxBusy[w.id] || (!force && st?.at && !st.err && Date.now() - new Date(st.at) < 15 * 60000 && st.unit === c.unit && st.data?.daily?.sunrise)) continue;
     wxBusy[w.id] = true;
     let note = null;
     try {
@@ -1667,7 +1722,7 @@ async function refreshWeather(force = false) {
         note = `${e.message} — showing ${p.name}`; k = p.id; at = p;
       }
       const f = c.unit === 'C' ? '' : '&temperature_unit=fahrenheit&wind_speed_unit=mph';
-      const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${at.lat}&longitude=${at.lon}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,is_day&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,precipitation_probability_max&timezone=auto&forecast_days=7${f}`);
+      const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${at.lat}&longitude=${at.lon}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,is_day&hourly=temperature_2m,apparent_temperature,weather_code,precipitation_probability,relative_humidity_2m,wind_speed_10m,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,precipitation_probability_max,sunrise,sunset,uv_index_max,wind_speed_10m_max&timezone=auto&forecast_days=7${f}`);
       if (!r.ok) throw new Error('Weather unavailable');
       const data = await r.json();
       S.weather[k] = { at: new Date().toISOString(), data, err: null, unit: c.unit };
@@ -2075,7 +2130,9 @@ document.addEventListener('click', (e) => {
   switch (a) {
     case 'tab': tab = el.dataset.tab; editing = false; detail = null; detailFrom = 'today'; sel = todayKey(); render(); window.scrollTo(0, 0); break;
     case 'open-tile': if (!editing) openTile(id); break;
-    case 'close-tile': closeTile(); break;
+    case 'close-tile': closeTile(); rtMonth = null; break;
+    case 'wk-shift': { let k = addDays(sel, Number(el.dataset.d)); if (k > todayKey()) k = todayKey(); sel = k; render(); break; }
+    case 'rt-month': { const [y, m] = (rtMonth || todayKey().slice(0, 7)).split('-').map(Number); const d = new Date(y, m - 1 + Number(el.dataset.d), 1); rtMonth = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; render(); break; }
     case 'wx-cycle': {
       const w = widget(wid); const ps = [...(w.config.follow ? ['here'] : []), ...wxPlaces(w).map((p) => p.id)];
       if (ps.length < 2) { openTile(wid); break; }
@@ -2272,7 +2329,7 @@ document.addEventListener('submit', (e) => {
   } else if (kind === 'rt') {
     const w = widget(f.dataset.wid); w.config.items ??= [];
     const last = fd.get('last') || null;
-    const rec = { name: String(fd.get('name') || '').trim(), every: Math.max(1, Math.round(num(fd.get('every')) || 1)), unit: fd.get('unit'), mode: fd.get('mode'), start: fd.get('start') || todayKey(), alert: !!fd.get('alert'), time: fd.get('time') || '09:00', remindOn: fd.get('unit') === 'none' ? (fd.get('remindOn') || null) : null };
+    const rec = { name: String(fd.get('name') || '').trim(), every: Math.max(1, Math.round(num(fd.get('every')) || 1)), unit: fd.get('unit'), mode: fd.get('mode'), start: fd.get('start') || todayKey(), alert: !!fd.get('alert'), time: fd.get('time') || '09:00', color: fd.get('color') || undefined, remindOn: fd.get('unit') === 'none' ? (fd.get('remindOn') || null) : null };
     if (!rec.name) return;
     if (f.dataset.item) { const r = w.config.items.find((x) => x.id === f.dataset.item); Object.assign(r, rec); r.history ??= []; if (last !== r.last) { if (last && !r.history.includes(last)) r.history = [...r.history, last].sort().slice(-30); r.last = last; } }
     else w.config.items.push({ id: uid(), ...rec, last, history: last ? [last] : [] });

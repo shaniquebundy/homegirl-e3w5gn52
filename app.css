@@ -618,3 +618,75 @@ body::before { display: none; }
 .cl-sec.sub { margin-top: 8px; }
 .cl-sec.sub .cl-sec-h b { text-transform: none; letter-spacing: 0; font-size: 14px; color: var(--text); }
 .cl-addsub { display: block; font-size: 13px; margin: 8px 0 2px 24px; color: var(--accent); }
+
+/* ---------- v16: weather days, routines calendar ---------- */
+.wx-days-h { font-size: 13px; font-weight: 600; color: var(--text-3); text-transform: uppercase; letter-spacing: .06em; margin: 16px 2px 6px; }
+.wx-days { display: flex; flex-direction: column; }
+.wx-day { display: grid; grid-template-columns: 1fr 28px 46px 30px 70px 30px; align-items: center; gap: 6px; padding: 10px 4px; border-top: 1px solid var(--line); text-align: left; font-size: 15px; }
+.wx-day:first-child { border-top: 0; }
+.wx-day.on { background: var(--card-2); border-radius: 12px; }
+.wx-day .n { font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wx-day .i { font-size: 20px; text-align: center; }
+.wx-day .r { font-size: 12px; color: var(--text-2); }
+.wx-day .lo { color: var(--text-3); text-align: right; font-variant-numeric: tabular-nums; }
+.wx-day .hi { font-weight: 600; font-variant-numeric: tabular-nums; }
+.wx-day .rng { position: relative; height: 5px; border-radius: 9px; background: var(--card-2); }
+.wx-day .rng i { position: absolute; top: 0; bottom: 0; border-radius: 9px; background: linear-gradient(90deg, #e3b54f, var(--accent)); }
+
+.t-big.t-big-todo { margin-top: 6px; font-size: 34px; }
+
+.rt-cal { margin-bottom: 14px; }
+.rc-h { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.rc-h b { font-size: 16px; font-weight: 600; }
+.rc-nav { width: 34px; height: 34px; border-radius: 50%; font-size: 22px; line-height: 1; color: var(--text-2); background: var(--card-2); }
+.rc-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.rc-dow { font-size: 11px; font-weight: 600; color: var(--text-3); text-align: center; padding-bottom: 2px; }
+.rc-cell { min-height: 44px; border-radius: 10px; display: flex; flex-direction: column; align-items: center; padding-top: 5px; gap: 4px; background: var(--card-2); }
+.rc-cell.blank { background: none; }
+.rc-cell.fut { background: none; border: 1px solid var(--line); }
+.rc-cell.today { outline: 2px solid var(--text); outline-offset: -2px; }
+.rc-n { font-size: 12px; font-weight: 600; color: var(--text-2); }
+.rc-cell.today .rc-n { color: var(--text); }
+.rc-dots { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; max-width: 30px; }
+.rc-dots i { width: 7px; height: 7px; border-radius: 50%; }
+.rc-dots i.due { background: transparent; border: 1.5px solid; box-sizing: border-box; }
+.rc-key { display: flex; gap: 14px; justify-content: center; font-size: 12px; color: var(--text-2); margin-top: 8px; }
+.rc-key span { display: flex; align-items: center; gap: 5px; }
+.rc-key i { width: 8px; height: 8px; border-radius: 50%; background: var(--text-2); }
+.rc-key i.due { background: transparent; border: 1.5px solid var(--text-2); box-sizing: border-box; }
+
+.rt-list { display: flex; flex-direction: column; gap: 8px; }
+.rt-row { display: flex; align-items: center; gap: 10px; padding: 11px 12px 11px 0; border-radius: 14px; background: color-mix(in srgb, var(--rc) 9%, var(--card)); overflow: hidden; }
+.rt-sw { width: 5px; align-self: stretch; background: var(--rc); border-radius: 0 4px 4px 0; flex: none; }
+.rt-main { flex: 1; min-width: 0; text-align: left; }
+.rt-top { display: flex; align-items: baseline; gap: 8px; justify-content: space-between; }
+.rt-top .t { font-weight: 600; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rt-main .s { font-size: 12px; color: var(--text-2); margin-top: 2px; }
+.rt-st { font-size: 12px; font-weight: 650; white-space: nowrap; color: var(--text-2); }
+.rt-st.late { color: #b5452f; }
+.rt-st.due { color: #a0701a; }
+.rt-st.ok { color: #4f7a3a; }
+.rt-bar { height: 5px; border-radius: 9px; background: color-mix(in srgb, var(--rc) 18%, transparent); margin-top: 7px; overflow: hidden; }
+.rt-bar i { display: block; height: 100%; border-radius: 9px; background: var(--rc); }
+.rt-row .check { flex: none; }
+.rt-colors { display: flex; gap: 10px; flex-wrap: wrap; }
+.rt-colors input { position: absolute; opacity: 0; pointer-events: none; }
+.rt-colors span { display: block; width: 30px; height: 30px; border-radius: 50%; cursor: pointer; }
+.rt-colors input:checked + span { outline: 2.5px solid var(--text); outline-offset: 2px; }
+:root[data-theme="dark"] .rt-st.late { color: #f0937a; } :root[data-theme="dark"] .rt-st.due { color: #e8c06a; } :root[data-theme="dark"] .rt-st.ok { color: #9cc488; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .rt-st.late { color: #f0937a; } :root:not([data-theme="light"]) .rt-st.due { color: #e8c06a; } :root:not([data-theme="light"]) .rt-st.ok { color: #9cc488; } }
+.wk-nav { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.wk-nav > div { text-align: center; display: flex; flex-direction: column; }
+.wk-nav b { font-size: 16px; font-weight: 600; }
+.wk-nav small { font-size: 12px; color: var(--text-2); }
+/* v18: day details */
+.wx-dayname { font-size: 13px; font-weight: 600; color: var(--text-2); margin: -2px 0 6px; }
+.wx-sub { font-size: 12px; font-weight: 600; color: var(--text-3); text-transform: uppercase; letter-spacing: .06em; margin: 14px 2px 6px; padding-top: 12px; border-top: 1px solid var(--line); }
+.wx-hrs { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; margin: 0 -4px; padding: 0 4px 4px; }
+.wx-hrs::-webkit-scrollbar { display: none; }
+.wx-hrs > div { flex: none; width: 58px; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 0; border-radius: 12px; background: var(--card-2); }
+.wx-hrs small { font-size: 11.5px; color: var(--text-3); font-weight: 600; }
+.wx-hrs span { font-size: 19px; line-height: 1.25; }
+.wx-hrs b { font-size: 15px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.wx-hrs i { font-style: normal; font-size: 10.5px; color: var(--text-2); white-space: nowrap; }
+.wx-hrs em { font-style: normal; font-size: 10.5px; color: var(--accent); font-weight: 650; }
