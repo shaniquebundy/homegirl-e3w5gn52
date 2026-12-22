@@ -690,3 +690,19 @@ body::before { display: none; }
 .wx-hrs b { font-size: 15px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .wx-hrs i { font-style: normal; font-size: 10.5px; color: var(--text-2); white-space: nowrap; }
 .wx-hrs em { font-style: normal; font-size: 10.5px; color: var(--accent); font-weight: 650; }
+/* v19: routine history */
+.rt-hist { margin: 18px 0 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.rt-hist-h { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.rt-hist-h b { font-size: 16px; font-weight: 650; }
+.rt-hist-h small { font-size: 12.5px; color: var(--text-2); text-align: right; }
+.rt-hist-add { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+.rt-hist-add input { flex: 1; min-width: 0; }
+.rt-hist-add .chip { flex: none; white-space: nowrap; }
+.rt-hist-list { display: flex; flex-direction: column; max-height: 260px; overflow-y: auto; }
+.rt-hist-row { display: flex; align-items: center; gap: 10px; padding: 9px 2px; border-top: 1px solid var(--line); }
+.rt-hist-row:first-child { border-top: 0; }
+.rt-hist-row .d { font-weight: 600; font-size: 14.5px; min-width: 112px; }
+.rt-hist-row .g { flex: 1; font-size: 12.5px; color: var(--text-2); }
+.rt-hist-row .x { width: 28px; height: 28px; display: grid; place-items: center; color: var(--text-3); flex: none; }
+.rt-hist-row .x svg { width: 15px; height: 15px; }
+.rt-hist-add input { height: 42px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--text); padding: 0 12px; font: inherit; font-size: 15px; }

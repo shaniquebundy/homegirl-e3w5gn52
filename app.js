@@ -47,7 +47,7 @@ const ICON = {
 
 // ---------- state ----------
 const KEY = 'lifeboard.v1';
-const APP_VERSION = '18 · Dec 21';
+const APP_VERSION = '19 · Dec 21';
 const W = (type, title, icon, config = {}, cat) => ({ id: uid(), type, title, icon, hidden: false, cat: cat || catFor(type), config });
 const CATS = [['productivity', 'Productivity'], ['health', 'Health'], ['finances', 'Finances']];
 function catFor(type) {
@@ -1330,6 +1330,24 @@ function rtRhythm(r) {
   return r.every === 1 ? (u === 'day' ? 'Daily' : u === 'week' ? 'Weekly' : 'Monthly') : `Every ${r.every} ${u}s`;
 }
 function rtOccId(wid, r) { return `r:${r.id}:${rtNext(r)}`; }
+function rtHistHTML(w, r) {
+  const hs = [...new Set(r.history || [])].sort().reverse(); const t = todayKey();
+  const gaps = []; for (let i = 0; i < hs.length - 1; i++) gaps.push(Math.round((parseKey(hs[i]) - parseKey(hs[i + 1])) / 86400000));
+  const avg = gaps.length ? gaps.reduce((a, b) => a + b, 0) / gaps.length : null;
+  const summary = hs.length ? `${hs.length} time${hs.length === 1 ? '' : 's'}${avg != null ? ` · every ${avg < 10 ? fmtNum(avg, 1) : Math.round(avg)} days on average` : ''}` : 'Nothing logged yet';
+  return `<div class="rt-hist" data-wid="${w.id}" data-item="${r.id}">
+    <div class="rt-hist-h"><b>History</b><small>${summary}</small></div>
+    <div class="rt-hist-add"><input type="date" name="histDate" max="${t}" value="" aria-label="Past date to add"><button type="button" class="chip" data-a="rt-hist-add" data-wid="${w.id}" data-item="${r.id}">+ Add a past date</button></div>
+    ${hs.length ? `<div class="rt-hist-list">${hs.map((h, i) => `<div class="rt-hist-row"><span class="d">${parseKey(h).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: h.slice(0, 4) === t.slice(0, 4) ? undefined : 'numeric' })}</span><span class="g">${h === t ? 'today' : gaps[i] != null ? `${gaps[i]} day${gaps[i] === 1 ? '' : 's'} after the one before` : 'first logged'}</span><button type="button" class="x" data-a="rt-hist-del" data-wid="${w.id}" data-item="${r.id}" data-k="${h}" aria-label="Remove ${h}">${ICON.x}</button></div>`).join('')}</div>` : ''}
+  </div>`;
+}
+function rtHistChanged(w, r) {
+  r.history = [...new Set(r.history || [])].sort();
+  r.last = r.history[r.history.length - 1] || null;
+  save(); render();
+  const box = document.querySelector('.sheet .rt-hist'); if (box) box.outerHTML = rtHistHTML(w, r);
+  const li = document.querySelector('.sheet [name=last]'); if (li) li.value = r.last || '';
+}
 function sheetRoutine(w, rid) {
   const r = (w.config.items || []).find((x) => x.id === rid) || null; const isNew = !r;
   const v = r || { name: '', every: 1, unit: 'week', mode: 'flex', start: todayKey(), alert: true, time: '09:00', last: null };
@@ -1349,6 +1367,7 @@ function sheetRoutine(w, rid) {
     <div class="field"><label>Reminder time</label><input name="time" type="time" value="${esc(v.time || '09:00')}"></div>
     ${!isNew && r.last && rtNext(r) && !rtNone(r) ? `<div class="hint">Next due ${fmtDay(parseKey(rtNext(r)).toISOString())}.</div>` : ''}
     <button class="btn" type="submit">${isNew ? 'Add routine' : 'Save'}</button>
+    ${!isNew ? rtHistHTML(w, r) : ''}
     ${!isNew ? `<button class="btn danger" type="button" data-a="rt-del" data-wid="${w.id}" data-item="${r.id}">Delete routine</button>` : ''}
   </form>`, (sh) => { if (isNew) setTimeout(() => sh.querySelector('[name=name]').focus(), 300); });
 }
@@ -2233,8 +2252,20 @@ document.addEventListener('click', (e) => {
       const w = widget(wid); const r = w.config.items.find((x) => x.id === el.dataset.item); const t = todayKey();
       r.history ??= [];
       if (r.last === t) { r.history = r.history.filter((h) => h !== t); r.last = r.history[r.history.length - 1] || null; toast('Undone'); }
-      else { r.history = [...r.history.filter((h) => h !== t), t].slice(-30); r.last = t; if (rtNone(r)) { r.remindOn = null; toast(`✓ ${r.name} · tap it to set a reminder for next time`); } else toast(`✓ ${r.name} · next ${fmtDay(parseKey(rtNext(r)).toISOString())}`); }
+      else { r.history = [...r.history.filter((h) => h !== t), t].sort(); r.last = t; if (rtNone(r)) { r.remindOn = null; toast(`✓ ${r.name} · tap it to set a reminder for next time`); } else toast(`✓ ${r.name} · next ${fmtDay(parseKey(rtNext(r)).toISOString())}`); }
       save(); render(); break;
+    }
+    case 'rt-hist-add': {
+      const w = widget(wid); const r = w.config.items.find((x) => x.id === el.dataset.item);
+      const k = el.closest('.rt-hist').querySelector('[name=histDate]').value;
+      if (!k) { toast('Pick a date first'); break; }
+      if (k > todayKey()) { toast('That date is in the future'); break; }
+      if ((r.history || []).includes(k)) { toast('Already logged'); break; }
+      r.history = [...(r.history || []), k]; rtHistChanged(w, r); toast('Added'); break;
+    }
+    case 'rt-hist-del': {
+      const w = widget(wid); const r = w.config.items.find((x) => x.id === el.dataset.item);
+      r.history = (r.history || []).filter((h) => h !== el.dataset.k); rtHistChanged(w, r); toast('Removed'); break;
     }
     case 'rt-del': { const w = widget(wid); const r = w.config.items.find((x) => x.id === el.dataset.item); if (!confirm(`Delete "${r.name}"?`)) return; w.config.items = w.config.items.filter((x) => x.id !== r.id); save(); closeSheet(); render(); break; }
     case 'hb-move': {
@@ -2331,7 +2362,7 @@ document.addEventListener('submit', (e) => {
     const last = fd.get('last') || null;
     const rec = { name: String(fd.get('name') || '').trim(), every: Math.max(1, Math.round(num(fd.get('every')) || 1)), unit: fd.get('unit'), mode: fd.get('mode'), start: fd.get('start') || todayKey(), alert: !!fd.get('alert'), time: fd.get('time') || '09:00', color: fd.get('color') || undefined, remindOn: fd.get('unit') === 'none' ? (fd.get('remindOn') || null) : null };
     if (!rec.name) return;
-    if (f.dataset.item) { const r = w.config.items.find((x) => x.id === f.dataset.item); Object.assign(r, rec); r.history ??= []; if (last !== r.last) { if (last && !r.history.includes(last)) r.history = [...r.history, last].sort().slice(-30); r.last = last; } }
+    if (f.dataset.item) { const r = w.config.items.find((x) => x.id === f.dataset.item); Object.assign(r, rec); r.history ??= []; if (last !== r.last) { if (last && !r.history.includes(last)) r.history = [...r.history, last].sort(); r.last = last; } }
     else w.config.items.push({ id: uid(), ...rec, last, history: last ? [last] : [] });
     save(); closeSheet(); render(); toast(f.dataset.item ? 'Saved' : 'Routine added');
   } else if (kind === 'hb-item') {
