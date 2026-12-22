@@ -47,7 +47,7 @@ const ICON = {
 
 // ---------- state ----------
 const KEY = 'lifeboard.v1';
-const APP_VERSION = '20 · Dec 21';
+const APP_VERSION = '21 · Dec 21';
 const W = (type, title, icon, config = {}, cat) => ({ id: uid(), type, title, icon, hidden: false, cat: cat || catFor(type), config });
 const CATS = [['productivity', 'Productivity'], ['health', 'Health'], ['finances', 'Finances']];
 function catFor(type) {
@@ -1500,9 +1500,26 @@ function numList(v) {
   return out.filter((x) => Number.isFinite(x));
 }
 // Daily totals for the last several days (newest last). Fills in days a sync missed and corrects partial ones.
+// Hourly steps per device (oldest first, newest = this hour). For each hour keep the higher of Watch and iPhone,
+// like the Health app does when both count the same walk, then add up each day.
+function applyHours(h) {
+  const wv = numList(h.stepsWatchHours), pv = numList(h.stepsPhoneHours);
+  const n = Math.max(wv.length, pv.length); if (!n) return false;
+  const now = new Date(); now.setMinutes(0, 0, 0);
+  const days = {};
+  for (let i = 0; i < n; i++) {
+    const a = wv[wv.length - 1 - i] || 0, b = pv[pv.length - 1 - i] || 0;
+    const d = new Date(now); d.setHours(d.getHours() - i);
+    const k = dkey(d); days[k] = (days[k] || 0) + Math.max(a, b);
+  }
+  const ks = Object.keys(days).sort(); if (ks.length > 1) ks.shift(); // the oldest day is only partly covered
+  for (const k of ks) S.health[k] = { ...(S.health[k] || {}), steps: Math.round(days[k]) };
+  return true;
+}
 function applyDays(h) {
-  const t = todayKey();
+  const t = todayKey(); const hourly = applyHours(h);
   for (const [key, field] of [['stepsDays', 'steps'], ['exerciseDays', 'exercise']]) {
+    if (hourly && field === 'steps') continue;
     const vals = numList(h[key]); if (!vals.length) continue;
     vals.slice(-14).reverse().forEach((v, i) => {
       const k = addDays(t, -i); const rec = { ...(S.health[k] || {}) };
