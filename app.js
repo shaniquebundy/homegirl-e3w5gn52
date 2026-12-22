@@ -47,7 +47,7 @@ const ICON = {
 
 // ---------- state ----------
 const KEY = 'lifeboard.v1';
-const APP_VERSION = '19 · Dec 21';
+const APP_VERSION = '20 · Dec 21';
 const W = (type, title, icon, config = {}, cat) => ({ id: uid(), type, title, icon, hidden: false, cat: cat || catFor(type), config });
 const CATS = [['productivity', 'Productivity'], ['health', 'Health'], ['finances', 'Finances']];
 function catFor(type) {
@@ -1487,6 +1487,29 @@ function runSync(auto = false) {
   render();
   setTimeout(() => { location.href = url; }, auto ? 50 : 350);
 }
+// A list of daily values from Shortcuts, oldest first: [12000, "13,002 count", …] or one string with a value per line
+function numList(v) {
+  if (v == null || v === '') return [];
+  const parts = Array.isArray(v) ? v : String(v).split(/\n|;/);
+  const out = [];
+  for (const p of parts) {
+    if (typeof p === 'number') { out.push(p); continue; }
+    const m = String(p).match(/\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?/g) || [];
+    for (const x of m) out.push(Number(x.replace(/,/g, '')));
+  }
+  return out.filter((x) => Number.isFinite(x));
+}
+// Daily totals for the last several days (newest last). Fills in days a sync missed and corrects partial ones.
+function applyDays(h) {
+  const t = todayKey();
+  for (const [key, field] of [['stepsDays', 'steps'], ['exerciseDays', 'exercise']]) {
+    const vals = numList(h[key]); if (!vals.length) continue;
+    vals.slice(-14).reverse().forEach((v, i) => {
+      const k = addDays(t, -i); const rec = { ...(S.health[k] || {}) };
+      rec[field] = Math.round(field === 'exercise' && v > 1440 ? v / 60 : v); S.health[k] = rec;
+    });
+  }
+}
 function applySync(data, fromCloud = false) {
   if (!data || typeof data !== 'object') throw new Error('bad');
   const k = todayKey();
@@ -1518,7 +1541,7 @@ function applySync(data, fromCloud = false) {
     const cutoff = addDays(todayKey(), -63);
     S.workouts = [...keep.values()].filter((w) => w.manual || w.date.slice(0, 10) >= cutoff);
   }
-  S.health[k] = rec;
+  S.health[k] = rec; applyDays(h);
   let evs = data.events;
   if (typeof evs === 'string') { try { const j = parseJsonLoose(evs.trim()); evs = Array.isArray(j) ? j : (j.events || (j.title ? [j] : [])); } catch (e) { evs = []; } }
   if (evs && !Array.isArray(evs)) evs = [evs];
